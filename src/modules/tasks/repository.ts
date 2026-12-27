@@ -2,10 +2,15 @@ import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Task , CreateTaskInput,UpdateTaskInput } from "./types.ts";
 
-const TASKS_FILE_PATH = resolve(process.cwd(), "src/data/task.json");
+function getTasksFilePath(): string {
+    return (
+        process.env.TASKS_FILE ??
+        resolve(process.cwd(), "src/data/task.json")
+    );
+}
 
 async function findAll(): Promise<Task[]> {
-    const fileContent = await readFile(TASKS_FILE_PATH, "utf-8");
+    const fileContent = await readFile(getTasksFilePath(), "utf-8");
 
     return JSON.parse(fileContent) as Task[];
 }
@@ -32,7 +37,7 @@ async function create(input: CreateTaskInput): Promise<Task> {
 
     // Save updated tasks into JSON file
     await writeFile(
-        TASKS_FILE_PATH,
+        getTasksFilePath(),
         JSON.stringify(tasks, null, 2),
         "utf-8"
     );
@@ -64,7 +69,7 @@ async function update(
 
     // Persist updated data
     await writeFile(
-        TASKS_FILE_PATH,
+        getTasksFilePath(),
         JSON.stringify(tasks, null, 2),
         "utf-8"
     );
@@ -85,7 +90,7 @@ async function deleteById(id: number): Promise<Task | undefined> {
     const [deletedTask] = tasks.splice(taskIndex, 1);
 
     await writeFile(
-        TASKS_FILE_PATH,
+        getTasksFilePath(),
         JSON.stringify(tasks, null, 2),
         "utf-8"
     );

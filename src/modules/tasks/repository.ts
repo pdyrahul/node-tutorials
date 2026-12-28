@@ -1,103 +1,85 @@
-import { readFile, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
-import type { Task , CreateTaskInput,UpdateTaskInput } from "./types.ts";
+import { CounterModel, TaskModel } from "./model.ts";
+import type { CreateTaskInput, Task, UpdateTaskInput } from "./types.ts";
 
-function getTasksFilePath(): string {
-    return (
-        process.env.TASKS_FILE ??
-        resolve(process.cwd(), "src/data/task.json")
-    );
-}
+// Repository is the only layer that talks to MongoDB.
+// It returns plain Task objects without Mongoose internals like _id or __v.
+const TASK_COUNTER_ID = "tasks";
 
-async function findAll(): Promise<Task[]> {
-    const fileContent = await readFile(getTasksFilePath(), "utf-8");
-
-    return JSON.parse(fileContent) as Task[];
-}
-async function findById(id: number): Promise<Task | undefined> {
-    const tasks = await findAll();
-
-    return tasks.find((task) => task.id === id);
-}
-async function create(input: CreateTaskInput): Promise<Task> {
-    const tasks = await findAll();
-
-    // Generate next available ID
-    const nextId = tasks.reduce(
-        (maxId, task) => Math.max(maxId, task.id),
-        0
-    ) + 1;
-
-    const newTask: Task = {
-        id: nextId,
-        ...input
+// Keep only the fields that belong to the public Task shape.
+function toTask(task: Task): Task {
+    return {
+        id: task.id,
+        title: task.title,
+        description: task.description,
+        completed: task.completed
     };
-
-    tasks.push(newTask);
-
-    // Save updated tasks into JSON file
-    await writeFile(
-        getTasksFilePath(),
-        JSON.stringify(tasks, null, 2),
-        "utf-8"
-    );
-
-    return newTask;
 }
+
+// Atomically reserve the next numeric task ID.
+// $inc runs inside MongoDB, so two concurrent requests cannot get the same ID.
+async function nextTaskId(): Promise<number> {
+    const counter = await CounterModel.findOneAndUpdate(
+        { _id: TASK_COUNTER_ID },
+        { $inc: { seq: 1 } },
+        // Create the counter on first use and return it after incrementing.
+        { returnDocument: "after", upsert: true }
+    ).lean();
+
+    if (!counter) {
+        throw new Error("Failed to generate task ID");
+    }
+
+    return counter.seq;
+}
+
+// .lean() returns plain objects instead of hydrated Mongoose documents.
+// Sorting by id keeps list responses stable.
+async function findAll(): Promise<Task[]> {
+    const tasks = await TaskModel.find().sort({ id: 1 }).lean();
+
+    return tasks.map(toTask);
+}
+
+async function findById(id: number): Promise<Task | undefined> {
+    // Mongoose returns null when nothing matches; the controller expects undefined.
+    const task = await TaskModel.findOne({ id }).lean();
+
+    return task ? toTask(task) : undefined;
+}
+
+async function create(input: CreateTaskInput): Promise<Task> {
+    // Reserve the next id, then insert the already-validated task fields.
+    const task = await TaskModel.create({
+        id: await nextTaskId(),
+        ...input
+    });
+
+    return toTask(task);
+}
+
 async function update(
     id: number,
     input: UpdateTaskInput
 ): Promise<Task | undefined> {
-    const tasks = await findAll();
+    // $set updates only the supplied fields.
+    // returnDocument: "after" returns the updated task; runValidators applies schema rules.
+    const task = await TaskModel.findOneAndUpdate(
+        { id },
+        { $set: input },
+        { returnDocument: "after", runValidators: true }
+    ).lean();
 
-    const taskIndex = tasks.findIndex(
-        (task) => task.id === id
-    );
-
-    // Return undefined if task doesn't exist
-    if (taskIndex === -1) {
-        return undefined;
-    }
-
-    // Merge existing task with updated fields
-    const updatedTask = {
-        ...tasks[taskIndex],
-        ...input
-    };
-
-    tasks[taskIndex] = updatedTask;
-
-    // Persist updated data
-    await writeFile(
-        getTasksFilePath(),
-        JSON.stringify(tasks, null, 2),
-        "utf-8"
-    );
-
-    return updatedTask;
+    return task ? toTask(task) : undefined;
 }
+
 async function deleteById(id: number): Promise<Task | undefined> {
-    const tasks = await findAll();
+    // Returns the deleted task, or null if no task has this id.
+    const task = await TaskModel.findOneAndDelete({ id }).lean();
 
-    const taskIndex = tasks.findIndex(
-        (task) => task.id === id
-    );
-
-    if (taskIndex === -1) {
-        return undefined;
-    }
-
-    const [deletedTask] = tasks.splice(taskIndex, 1);
-
-    await writeFile(
-        getTasksFilePath(),
-        JSON.stringify(tasks, null, 2),
-        "utf-8"
-    );
-
-    return deletedTask;
+    return task ? toTask(task) : undefined;
 }
 
+// Export one object so controllers call taskRepository.<method>().
 export const taskRepository = {
     findAll,
     findById,
@@ -105,4 +87,3 @@ export const taskRepository = {
     update,
     deleteById
 };
-

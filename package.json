@@ -3,9 +3,9 @@
   "version": "1.0.0",
   "description": "This is a simple Node.js application using Express framework.",
   "scripts": {
-    "dev": "tsx watch server.ts",
+    "dev": "tsx watch --env-file=.env server.ts",
     "build": "tsc",
-    "start": "node dist/server.js",
+    "start": "node --env-file=.env dist/server.js",
     "test": "node --import tsx --test tests/tasks.test.ts"
   },
   "keywords": [],
@@ -13,12 +13,17 @@
   "license": "ISC",
   "type": "module",
   "dependencies": {
-    "express": "^5.3.0"
+    "express": "^5.3.0",
+    "mongoose": "^9.13.7",
+    "swagger-ui-express": "^5.0.1"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.12",
+    "@types/swagger-ui-express": "^4.1.8",
+    "mongodb-memory-server": "^12.1.0",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2"
-  }
+  },
+  "packageManager": "pnpm@12.26.0+sha512.5b4e5e08e703dcbc8bfe091e747d1cf70b3449d96da39137b050cb4904f3eaa4ce3cf9e45fb09a3290a64f03d8e8b370f95b90ef9a937fd00fb39f83348345a9"
 }

@@ -1,33 +1,27 @@
-import test, { after, before, beforeEach } from "node:test";
+// Integration tests boot the real Express app against an in-memory MongoDB.
+// Validation unit tests run in the same file alongside the HTTP tests.
+import test, { after, before, beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { MongoMemoryServer } from "mongodb-memory-server";
 import app from "../src/app.ts";
+import { connectDB, disconnectDB } from "../src/config/db.ts";
+import { CounterModel, TaskModel } from "../src/modules/tasks/model.ts";
 import {
     parseCreateTaskInput,
     parseTaskId,
     parseUpdateTaskInput
 } from "../src/modules/tasks/validation.ts";
 
-const SEED_TASKS = [
-    {
-        id: 1,
-        title: "Seed task",
-        description: "Seed description",
-        completed: false
-    }
-];
-
 let server: Server | undefined;
 let baseUrl = "";
-let tempDir = "";
-let tasksFile = "";
+let mongoServer: MongoMemoryServer | undefined;
 
+// Start isolated MongoDB, connect Mongoose, then listen on an ephemeral port.
 before(async () => {
-    tempDir = await mkdtemp(join(tmpdir(), "tasks-api-"));
-    tasksFile = join(tempDir, "tasks.json");
+    mongoServer = await MongoMemoryServer.create();
+    process.env.MONGODB_URI = mongoServer.getUri("tasks_test");
+    await connectDB();
 
     await new Promise<void>((resolve) => {
         server = app.listen(0, "127.0.0.1", () => resolve());
@@ -42,15 +36,15 @@ before(async () => {
     baseUrl = `http://127.0.0.1:${address.port}`;
 });
 
+// Clear both collections before every test so test order does not matter.
 beforeEach(async () => {
-    process.env.TASKS_FILE = tasksFile;
-    await writeFile(
-        tasksFile,
-        JSON.stringify(SEED_TASKS, null, 2),
-        "utf-8"
-    );
+    await Promise.all([
+        TaskModel.deleteMany({}),
+        CounterModel.deleteMany({})
+    ]);
 });
 
+// Close HTTP server, disconnect Mongoose, then stop the in-memory MongoDB.
 after(async () => {
     if (server) {
         await new Promise<void>((resolve, reject) => {
@@ -58,8 +52,9 @@ after(async () => {
         });
     }
 
-    delete process.env.TASKS_FILE;
-    await rm(tempDir, { recursive: true, force: true });
+    delete process.env.MONGODB_URI;
+    await disconnectDB();
+    await mongoServer?.stop();
 });
 
 test("parseTaskId accepts positive integers only", () => {
@@ -105,6 +100,47 @@ test("create and update validation share the same rules", () => {
     );
 
     assert.equal(parseUpdateTaskInput({}), null);
+});
+
+test("POST assigns incrementing IDs and GET lists persisted tasks", async () => {
+    const createTask = async (title: string) => {
+        const response = await fetch(`${baseUrl}/api/tasks`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+                title,
+                description: `${title} description`,
+                completed: false
+            })
+        });
+
+        assert.equal(response.status, 201);
+
+        return (await response.json()) as {
+            data: { id: number; title: string };
+        };
+    };
+
+    const first = await createTask("First task");
+    const second = await createTask("Second task");
+
+    assert.equal(first.data.id, 1);
+    assert.equal(second.data.id, 2);
+
+    const listResponse = await fetch(`${baseUrl}/api/tasks`);
+    assert.equal(listResponse.status, 200);
+
+    const list = (await listResponse.json()) as {
+        data: Array<{ id: number; title: string }>;
+    };
+
+    assert.deepEqual(
+        list.data.map((task) => ({ id: task.id, title: task.title })),
+        [
+            { id: 1, title: "First task" },
+            { id: 2, title: "Second task" }
+        ]
+    );
 });
 
 test("POST and PATCH both trim description and reject extra fields", async () => {
@@ -209,13 +245,33 @@ test("malformed JSON and unknown routes return JSON errors", async () => {
     });
 });
 
+test("serves the OpenAPI spec and Swagger UI", async () => {
+    const specResponse = await fetch(`${baseUrl}/openapi.json`);
+    assert.equal(specResponse.status, 200);
+
+    const spec = (await specResponse.json()) as {
+        paths: Record<string, unknown>;
+    };
+    assert.ok(spec.paths["/api/tasks"]);
+    assert.ok(spec.paths["/api/tasks/{id}"]);
+
+    const docsResponse = await fetch(`${baseUrl}/docs/`);
+    assert.equal(docsResponse.status, 200);
+    assert.match(docsResponse.headers.get("content-type") ?? "", /text\/html/);
+
+    const html = await docsResponse.text();
+    assert.match(html, /Swagger UI/);
+});
+
 test("unexpected storage errors return JSON 500 without leaking details", async () => {
     const originalError = console.error;
     console.error = () => {};
+    // Temporarily make TaskModel.find throw to simulate a database failure.
+    const findMock = mock.method(TaskModel, "find", () => {
+        throw new Error("database credentials leaked");
+    });
 
     try {
-        process.env.TASKS_FILE = join(tempDir, "missing.json");
-
         const response = await fetch(`${baseUrl}/api/tasks`);
 
         assert.equal(response.status, 500);
@@ -224,6 +280,7 @@ test("unexpected storage errors return JSON 500 without leaking details", async 
             message: "Internal server error"
         });
     } finally {
+        findMock.mock.restore();
         console.error = originalError;
     }
 });

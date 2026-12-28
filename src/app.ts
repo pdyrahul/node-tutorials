@@ -1,10 +1,14 @@
 import express, { Request, Response, NextFunction } from "express";
+import swaggerUi from "swagger-ui-express";
+import { openApiSpec } from "./docs/openapi.ts";
 import taskRoutes from "./modules/tasks/routes.ts";
 
 const app = express();
 
+// Parse JSON bodies. Malformed JSON is forwarded to the error handler below.
 app.use(express.json());
 
+// Simple health/root endpoint.
 app.get("/", (req: Request, res: Response) => {
     res.status(200).json({
         success: true,
@@ -12,9 +16,18 @@ app.get("/", (req: Request, res: Response) => {
     });
 });
 
-// Register task routes
+// Expose the raw OpenAPI document for tools and Swagger UI.
+app.get("/openapi.json", (_req: Request, res: Response) => {
+    res.status(200).json(openApiSpec);
+});
+
+// Serve interactive Swagger UI at /docs using the same spec.
+app.use("/docs", swaggerUi.serve, swaggerUi.setup(openApiSpec));
+
+// Mount task routes under /api/tasks. Paths inside routes.ts are relative to this.
 app.use("/api/tasks", taskRoutes);
 
+// Catch-all 404: keep this after all routes so valid routes are not shadowed.
 app.use((_req: Request, res: Response) => {
     res.status(404).json({
         success: false,
@@ -22,7 +35,10 @@ app.use((_req: Request, res: Response) => {
     });
 });
 
+// Express recognizes a 4-argument function as the error handler.
+// Express 5 forwards rejected promises from async controllers to this middleware.
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    // express.json() reports malformed JSON as a SyntaxError with a "body" property.
     if (err instanceof SyntaxError && "body" in err) {
         res.status(400).json({
             success: false,
@@ -31,6 +47,7 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
         return;
     }
 
+    // Log unexpected errors server-side, but never expose internals to clients.
     console.error(err);
 
     res.status(500).json({

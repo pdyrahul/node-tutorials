@@ -34,13 +34,42 @@ export const openApiSpec = {
         "/api/tasks": {
             get: {
                 tags: ["Tasks"],
-                summary: "List all tasks",
+                summary: "List tasks with pagination",
+                parameters: [
+                    {
+                        name: "page",
+                        in: "query",
+                        required: false,
+                        description: "Page number to return (default 1)",
+                        schema: { type: "integer", minimum: 1, default: 1 }
+                    },
+                    {
+                        name: "limit",
+                        in: "query",
+                        required: false,
+                        description: "Tasks per page (default 20, maximum 100)",
+                        schema: {
+                            type: "integer",
+                            minimum: 1,
+                            maximum: 100,
+                            default: 20
+                        }
+                    }
+                ],
                 responses: {
                     "200": {
-                        description: "Tasks returned",
+                        description: "Paginated tasks returned",
                         content: {
                             "application/json": {
                                 schema: { $ref: "#/components/schemas/TaskListResponse" }
+                            }
+                        }
+                    },
+                    "400": {
+                        description: "Invalid pagination parameters",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
                             }
                         }
                     },
@@ -297,16 +326,28 @@ export const openApiSpec = {
                     data: { $ref: "#/components/schemas/Task" }
                 }
             },
+            Pagination: {
+                type: "object",
+                additionalProperties: false,
+                required: ["page", "limit", "total", "totalPages"],
+                properties: {
+                    page: { type: "integer", minimum: 1 },
+                    limit: { type: "integer", minimum: 1, maximum: 100 },
+                    total: { type: "integer", minimum: 0 },
+                    totalPages: { type: "integer", minimum: 0 }
+                }
+            },
             TaskListResponse: {
                 type: "object",
                 additionalProperties: false,
-                required: ["success", "data"],
+                required: ["success", "data", "pagination"],
                 properties: {
                     success: { type: "boolean", enum: [true] },
                     data: {
                         type: "array",
                         items: { $ref: "#/components/schemas/Task" }
-                    }
+                    },
+                    pagination: { $ref: "#/components/schemas/Pagination" }
                 }
             },
             TaskActionResponse: {

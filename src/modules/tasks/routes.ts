@@ -5,7 +5,7 @@ import { taskController } from "./controller.ts";
 
 const router = Router();
 
-// GET /api/tasks - list all tasks.
+// GET /api/tasks - list tasks page by page.
 router.get("/", taskController.getAllTasks);
 
 // GET /api/tasks/:id - get one task by id.

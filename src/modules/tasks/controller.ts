@@ -5,20 +5,40 @@ import type { Request, Response } from "express";
 import { taskRepository } from "./repository.ts";
 import {
     parseCreateTaskInput,
+    parsePaginationQuery,
     parseTaskId,
     parseUpdateTaskInput
 } from "./validation.ts";
 
-// GET /api/tasks - return all tasks.
+// GET /api/tasks - return one page of tasks with pagination metadata.
 async function getAllTasks(
-    _req: Request,
+    req: Request,
     res: Response
 ): Promise<void> {
-    const tasks = await taskRepository.findAll();
+    const pagination = parsePaginationQuery(req.query);
+
+    if (!pagination) {
+        res.status(400).json({
+            success: false,
+            message: "Invalid pagination parameters"
+        });
+        return;
+    }
+
+    const { tasks, total } = await taskRepository.findPage(
+        pagination.page,
+        pagination.limit
+    );
 
     res.status(200).json({
         success: true,
-        data: tasks
+        data: tasks,
+        pagination: {
+            page: pagination.page,
+            limit: pagination.limit,
+            total,
+            totalPages: Math.ceil(total / pagination.limit)
+        }
     });
 }
 

@@ -33,11 +33,22 @@ async function nextTaskId(): Promise<number> {
 }
 
 // .lean() returns plain objects instead of hydrated Mongoose documents.
-// Sorting by id keeps list responses stable.
-async function findAll(): Promise<Task[]> {
-    const tasks = await TaskModel.find().sort({ id: 1 }).lean();
+// Sorting by id keeps pages stable; skip/limit prevents loading the whole collection.
+async function findPage(
+    page: number,
+    limit: number
+): Promise<{ tasks: Task[]; total: number }> {
+    const skip = (page - 1) * limit;
 
-    return tasks.map(toTask);
+    const [tasks, total] = await Promise.all([
+        TaskModel.find().sort({ id: 1 }).skip(skip).limit(limit).lean(),
+        TaskModel.countDocuments()
+    ]);
+
+    return {
+        tasks: tasks.map(toTask),
+        total
+    };
 }
 
 async function findById(id: number): Promise<Task | undefined> {
@@ -81,7 +92,7 @@ async function deleteById(id: number): Promise<Task | undefined> {
 
 // Export one object so controllers call taskRepository.<method>().
 export const taskRepository = {
-    findAll,
+    findPage,
     findById,
     create,
     update,

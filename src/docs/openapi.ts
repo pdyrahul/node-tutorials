@@ -69,6 +69,14 @@ export const openApiSpec = {
                             }
                         }
                     },
+                    "429": {
+                        description: "Too many requests (per-IP rate limit)",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    },
                     "500": {
                         description: "Internal server error",
                         content: {
@@ -117,6 +125,14 @@ export const openApiSpec = {
                             }
                         }
                     },
+                    "429": {
+                        description: "Too many requests (per-IP rate limit)",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    },
                     "500": {
                         description: "Internal server error",
                         content: {
@@ -157,6 +173,14 @@ export const openApiSpec = {
                             }
                         }
                     },
+                    "429": {
+                        description: "Too many requests (per-IP rate limit)",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    },
                     "500": {
                         description: "Internal server error",
                         content: {
@@ -191,6 +215,14 @@ export const openApiSpec = {
                     },
                     "400": {
                         description: "Invalid reset data, token, or expired token",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    },
+                    "429": {
+                        description: "Too many requests (per-IP rate limit)",
                         content: {
                             "application/json": {
                                 schema: { $ref: "#/components/schemas/ErrorResponse" }

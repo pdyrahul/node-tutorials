@@ -15,7 +15,7 @@ Entrypoint `server.ts` (fixed port `8080`) connects to MongoDB, then imports `sr
 
 ## Structure and conventions
 
-- Task layers: `routes.ts` → `controller.ts` (validation + `{ success, data?, message? }` responses) → `repository.ts` → `model.ts` (Mongoose `TaskModel` + `CounterModel`). Validation/normalization lives in `validation.ts` and is shared by POST/PATCH. Persistence changes belong in `repository.ts`.
+- Task layers: `routes.ts` → `controller.ts` (validation + `{ success, data?, message? }` responses) → `repository.ts` → `model.ts` (Mongoose `TaskModel` + `CounterModel`). Validation/normalization lives in `validation.ts` and is shared by POST/PATCH. Persistence changes belong in `repository.ts`. `GET /api/tasks` accepts `page` (default `1`) and `limit` (default `20`, max `100`) and returns `pagination` metadata.
 - `src/config/db.ts` owns `connectDB`/`disconnectDB` via `MONGODB_URI` (only that env var is read; `MONGODB_USERNAME`/`PASSWORD` are unused). `app.ts` never connects itself so tests can import it before connecting.
 - `src/docs/openapi.ts` is the manual OpenAPI 3 spec served at `/openapi.json`; Swagger UI is mounted at `/docs` in `src/app.ts` before the 404 handler. Update the spec whenever routes or request/response shapes change.
 - Error handling lives in `src/app.ts`: malformed JSON → 400, unknown routes → JSON 404, and Express 5 forwards async controller/storage failures to the final error handler → generic JSON 500. Keep the 4-argument error handler last and preserve the JSON response shape.

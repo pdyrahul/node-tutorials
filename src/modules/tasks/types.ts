@@ -11,3 +11,9 @@ export type CreateTaskInput = Omit<Task, "id">;
 
 // PATCH input: any subset of editable fields is allowed.
 export type UpdateTaskInput = Partial<CreateTaskInput>;
+
+// Validated pagination parameters for GET /api/tasks.
+export interface PaginationParams {
+    page: number;
+    limit: number;
+}

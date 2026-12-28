@@ -9,6 +9,7 @@ import { connectDB, disconnectDB } from "../src/config/db.ts";
 import { CounterModel, TaskModel } from "../src/modules/tasks/model.ts";
 import {
     parseCreateTaskInput,
+    parsePaginationQuery,
     parseTaskId,
     parseUpdateTaskInput
 } from "../src/modules/tasks/validation.ts";
@@ -63,6 +64,27 @@ test("parseTaskId accepts positive integers only", () => {
     assert.equal(parseTaskId("-1"), null);
     assert.equal(parseTaskId("1.5"), null);
     assert.equal(parseTaskId("abc"), null);
+});
+
+test("parsePaginationQuery applies defaults and validates page and limit", () => {
+    assert.deepEqual(parsePaginationQuery({}), { page: 1, limit: 20 });
+    assert.deepEqual(parsePaginationQuery({ page: "2", limit: "10" }), {
+        page: 2,
+        limit: 10
+    });
+    assert.deepEqual(parsePaginationQuery({ limit: "100" }), {
+        page: 1,
+        limit: 100
+    });
+
+    assert.equal(parsePaginationQuery({ page: "0" }), null);
+    assert.equal(parsePaginationQuery({ page: "-1" }), null);
+    assert.equal(parsePaginationQuery({ page: "1.5" }), null);
+    assert.equal(parsePaginationQuery({ page: "abc" }), null);
+    assert.equal(parsePaginationQuery({ page: "" }), null);
+    assert.equal(parsePaginationQuery({ limit: "0" }), null);
+    assert.equal(parsePaginationQuery({ limit: "101" }), null);
+    assert.equal(parsePaginationQuery({ page: ["1", "2"] }), null);
 });
 
 test("create and update validation share the same rules", () => {
@@ -132,6 +154,12 @@ test("POST assigns incrementing IDs and GET lists persisted tasks", async () => 
 
     const list = (await listResponse.json()) as {
         data: Array<{ id: number; title: string }>;
+        pagination: {
+            page: number;
+            limit: number;
+            total: number;
+            totalPages: number;
+        };
     };
 
     assert.deepEqual(
@@ -141,6 +169,71 @@ test("POST assigns incrementing IDs and GET lists persisted tasks", async () => 
             { id: 2, title: "Second task" }
         ]
     );
+    assert.deepEqual(list.pagination, {
+        page: 1,
+        limit: 20,
+        total: 2,
+        totalPages: 1
+    });
+});
+
+test("GET paginates tasks and rejects invalid pagination params", async () => {
+    const emptyResponse = await fetch(`${baseUrl}/api/tasks`);
+    assert.equal(emptyResponse.status, 200);
+    assert.deepEqual(await emptyResponse.json(), {
+        success: true,
+        data: [],
+        pagination: { page: 1, limit: 20, total: 0, totalPages: 0 }
+    });
+
+    for (let index = 1; index <= 5; index += 1) {
+        const createResponse = await fetch(`${baseUrl}/api/tasks`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+                title: `Task ${index}`,
+                description: `Task ${index} description`,
+                completed: false
+            })
+        });
+
+        assert.equal(createResponse.status, 201);
+    }
+
+    const pageResponse = await fetch(`${baseUrl}/api/tasks?page=2&limit=2`);
+    assert.equal(pageResponse.status, 200);
+    assert.deepEqual(await pageResponse.json(), {
+        success: true,
+        data: [
+            {
+                id: 3,
+                title: "Task 3",
+                description: "Task 3 description",
+                completed: false
+            },
+            {
+                id: 4,
+                title: "Task 4",
+                description: "Task 4 description",
+                completed: false
+            }
+        ],
+        pagination: { page: 2, limit: 2, total: 5, totalPages: 3 }
+    });
+
+    const invalidPageResponse = await fetch(`${baseUrl}/api/tasks?page=0`);
+    assert.equal(invalidPageResponse.status, 400);
+    assert.deepEqual(await invalidPageResponse.json(), {
+        success: false,
+        message: "Invalid pagination parameters"
+    });
+
+    const invalidLimitResponse = await fetch(`${baseUrl}/api/tasks?limit=101`);
+    assert.equal(invalidLimitResponse.status, 400);
+    assert.deepEqual(await invalidLimitResponse.json(), {
+        success: false,
+        message: "Invalid pagination parameters"
+    });
 });
 
 test("POST and PATCH both trim description and reject extra fields", async () => {

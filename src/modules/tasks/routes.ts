@@ -1,16 +1,23 @@
+// Task router, mounted at /api/tasks by src/app.ts.
+// Each route maps an HTTP method + path to a controller function.
 import { Router } from "express";
 import { taskController } from "./controller.ts";
 
 const router = Router();
 
-// GET all tasks
+// GET /api/tasks - list all tasks.
 router.get("/", taskController.getAllTasks);
-// GET task by ID
+
+// GET /api/tasks/:id - get one task by id.
 router.get("/:id", taskController.getTaskById);
-// POST create a new task
+
+// POST /api/tasks - create a new task.
 router.post("/", taskController.createTask);
-// PATCH update an existing task
+
+// PATCH /api/tasks/:id - update fields on an existing task.
 router.patch("/:id", taskController.updateTask);
-// DELETE a task by ID
+
+// DELETE /api/tasks/:id - remove a task.
 router.delete("/:id", taskController.deleteTask);
+
 export default router;

@@ -1,3 +1,6 @@
+// HTTP layer: validates input, calls the repository, and builds JSON responses.
+// Controllers never talk to MongoDB directly. If a repository call throws,
+// Express 5 forwards the rejected promise to the app-level error handler.
 import type { Request, Response } from "express";
 import { taskRepository } from "./repository.ts";
 import {
@@ -6,6 +9,7 @@ import {
     parseUpdateTaskInput
 } from "./validation.ts";
 
+// GET /api/tasks - return all tasks.
 async function getAllTasks(
     _req: Request,
     res: Response
@@ -18,10 +22,12 @@ async function getAllTasks(
     });
 }
 
+// GET /api/tasks/:id - validate the id, then return the matching task.
 async function getTaskById(
     req: Request,
     res: Response
 ): Promise<void> {
+    // parseTaskId returns null for non-positive or non-integer values.
     const id = parseTaskId(req.params.id);
 
     if (id === null) {
@@ -34,6 +40,7 @@ async function getTaskById(
 
     const task = await taskRepository.findById(id);
 
+    // A missing task is a 404, not a server error.
     if (!task) {
         res.status(404).json({
             success: false,
@@ -48,10 +55,12 @@ async function getTaskById(
     });
 }
 
+// POST /api/tasks - validate the body, create a task, and return 201.
 async function createTask(
     req: Request,
     res: Response
 ): Promise<void> {
+    // Shared validation trims strings and rejects missing or unknown fields.
     const input = parseCreateTaskInput(req.body);
 
     if (!input) {
@@ -64,6 +73,7 @@ async function createTask(
 
     const newTask = await taskRepository.create(input);
 
+    // 201 means a new resource was created.
     res.status(201).json({
         success: true,
         message: "Task created successfully",
@@ -71,6 +81,7 @@ async function createTask(
     });
 }
 
+// PATCH /api/tasks/:id - update only the fields sent in the body.
 async function updateTask(
     req: Request,
     res: Response
@@ -85,6 +96,7 @@ async function updateTask(
         return;
     }
 
+    // PATCH requires at least one allowed field and rejects unknown fields.
     const input = parseUpdateTaskInput(req.body);
 
     if (!input) {
@@ -97,6 +109,7 @@ async function updateTask(
 
     const updatedTask = await taskRepository.update(id, input);
 
+    // undefined means no task with this id exists.
     if (!updatedTask) {
         res.status(404).json({
             success: false,
@@ -112,6 +125,7 @@ async function updateTask(
     });
 }
 
+// DELETE /api/tasks/:id - delete a task and return the removed task.
 async function deleteTask(
     req: Request,
     res: Response
@@ -143,6 +157,7 @@ async function deleteTask(
     });
 }
 
+// Export one object so routes can reference controller methods by name.
 export const taskController = {
     getAllTasks,
     getTaskById,

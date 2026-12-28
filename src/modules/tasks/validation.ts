@@ -1,17 +1,23 @@
+// Validation boundary: raw request data is unknown until checked here.
+// Parsers return clean typed input or null; controllers translate null into HTTP 400.
 import type { CreateTaskInput, UpdateTaskInput } from "./types.ts";
 
+// Fields a client may send. The server generates id, so clients cannot set it.
 const ALLOWED_FIELDS = ["title", "description", "completed"] as const;
 
+// Reject null and arrays, which typeof also reports as "object".
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+// Reject unknown keys instead of silently ignoring them.
 function hasOnlyAllowedFields(input: Record<string, unknown>): boolean {
     return Object.keys(input).every((key) =>
         (ALLOWED_FIELDS as readonly string[]).includes(key)
     );
 }
 
+// URL params arrive as strings; accept only positive whole numbers.
 export function parseTaskId(raw: unknown): number | null {
     if (typeof raw !== "string") {
         return null;
@@ -22,6 +28,7 @@ export function parseTaskId(raw: unknown): number | null {
     return Number.isInteger(id) && id > 0 ? id : null;
 }
 
+// POST requires all editable fields; title must contain non-whitespace text.
 export function parseCreateTaskInput(body: unknown): CreateTaskInput | null {
     if (!isRecord(body) || !hasOnlyAllowedFields(body)) {
         return null;
@@ -38,6 +45,7 @@ export function parseCreateTaskInput(body: unknown): CreateTaskInput | null {
         return null;
     }
 
+    // Normalize strings before they reach the repository/model.
     return {
         title: title.trim(),
         description: description.trim(),
@@ -45,6 +53,7 @@ export function parseCreateTaskInput(body: unknown): CreateTaskInput | null {
     };
 }
 
+// PATCH requires at least one allowed field and validates only fields that were sent.
 export function parseUpdateTaskInput(body: unknown): UpdateTaskInput | null {
     if (
         !isRecord(body) ||

@@ -35,6 +35,10 @@ before(async () => {
     mongoServer = await MongoMemoryServer.create();
     process.env.MONGODB_URI = mongoServer.getUri("auth_test");
     process.env.JWT_SECRET = TEST_JWT_SECRET;
+    // Raise the per-IP auth rate limit: this file exercises the auth
+    // endpoints many more times than the production default of 10 allows.
+    process.env.RATE_LIMIT_AUTH = "1000";
+    process.env.RATE_LIMIT_GLOBAL = "1000";
     await connectDB();
     await UserModel.init();
 
@@ -90,6 +94,8 @@ after(async () => {
 
     delete process.env.MONGODB_URI;
     delete process.env.JWT_SECRET;
+    delete process.env.RATE_LIMIT_AUTH;
+    delete process.env.RATE_LIMIT_GLOBAL;
     await disconnectDB();
     await mongoServer?.stop();
 });

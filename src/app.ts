@@ -4,10 +4,16 @@ import cors from "cors";
 import swaggerUi from "swagger-ui-express";
 import { openApiSpec } from "./docs/openapi.ts";
 import { corsOptionsDelegate } from "./middleware/security.ts";
+import { globalLimiter } from "./middleware/rateLimit.ts";
 import authRoutes from "./modules/auth/routes.ts";
 import taskRoutes from "./modules/tasks/routes.ts";
 
 const app = express();
+
+// Behind a reverse proxy (Cloudflare, nginx...) the socket IP is the proxy's,
+// so TRUST_PROXY=true makes Express read the real client from X-Forwarded-For.
+// Never enable this without a trusted proxy in front: the header is spoofable.
+app.set("trust proxy", process.env.TRUST_PROXY === "true" ? 1 : false);
 
 // Security headers (HSTS, nosniff, frame protection...) on every response.
 // CSP is disabled because Swagger UI needs inline scripts and this service
@@ -20,6 +26,9 @@ app.use(cors(corsOptionsDelegate));
 // Parse JSON bodies. Malformed JSON is forwarded to the error handler below.
 // The 10kb cap stops oversized payloads before they eat memory or CPU.
 app.use(express.json({ limit: "10kb" }));
+
+// Coarse per-IP ceiling for every route; auth routes add a stricter limiter.
+app.use(globalLimiter);
 
 // Simple health/root endpoint.
 app.get("/", (req: Request, res: Response) => {

@@ -9,6 +9,7 @@ Entrypoint `server.ts` (fixed port `8080`) connects to MongoDB, then imports `sr
 - `npx tsc --noEmit` — typecheck `server.ts` and `src/**/*.ts`; `tests/` is excluded from `tsconfig.json`.
 - `npm run build` — compile to `dist/`; `npm start` runs `node --env-file=.env dist/server.js` (requires build first).
 - `npm test` — runs `tests/tasks.test.ts`, `tests/users.test.ts`, and `tests/auth.test.ts` with Node's built-in test runner via `--import tsx`; uses `mongodb-memory-server`, so no `.env` or local MongoDB is needed. Add new test files to the script.
+- CI: `.github/workflows/ci.yml` runs on every push and pull request (Node 20) with `npm ci`, `npx tsc --noEmit`, `npm test`, and `npm run build`.
 - `node --import tsx --test --test-name-pattern="<name>" tests/auth.test.ts` — run tests matching a name.
 - No lint or formatter script is configured.
 - Use npm (`package-lock.json` is the only lockfile). `package.json` currently has an uncommitted `packageManager: pnpm` field; don't switch package managers or lockfiles unless asked.

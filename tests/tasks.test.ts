@@ -3,10 +3,12 @@
 import test, { after, before, beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
+import jwt from "jsonwebtoken";
 import { MongoMemoryServer } from "mongodb-memory-server";
 import app from "../src/app.ts";
 import { connectDB, disconnectDB } from "../src/config/db.ts";
-import { CounterModel, TaskModel } from "../src/modules/tasks/model.ts";
+import { CounterModel } from "../src/modules/shared/counter.ts";
+import { TaskModel } from "../src/modules/tasks/model.ts";
 import {
     parseCreateTaskInput,
     parsePaginationQuery,
@@ -14,14 +16,36 @@ import {
     parseUpdateTaskInput
 } from "../src/modules/tasks/validation.ts";
 
+const TEST_JWT_SECRET = "test-jwt-secret";
+
 let server: Server | undefined;
 let baseUrl = "";
 let mongoServer: MongoMemoryServer | undefined;
+
+// RequireAuth only verifies the JWT, so signed tokens are enough for task tests.
+function tokenFor(userId: number): string {
+    return jwt.sign({ userId }, TEST_JWT_SECRET, {
+        algorithm: "HS256",
+        expiresIn: 3600
+    });
+}
+
+function authHeaders(userId = 1): Record<string, string> {
+    return { authorization: `Bearer ${tokenFor(userId)}` };
+}
+
+function jsonAuthHeaders(userId = 1): Record<string, string> {
+    return {
+        "content-type": "application/json",
+        ...authHeaders(userId)
+    };
+}
 
 // Start isolated MongoDB, connect Mongoose, then listen on an ephemeral port.
 before(async () => {
     mongoServer = await MongoMemoryServer.create();
     process.env.MONGODB_URI = mongoServer.getUri("tasks_test");
+    process.env.JWT_SECRET = TEST_JWT_SECRET;
     await connectDB();
 
     await new Promise<void>((resolve) => {
@@ -54,6 +78,7 @@ after(async () => {
     }
 
     delete process.env.MONGODB_URI;
+    delete process.env.JWT_SECRET;
     await disconnectDB();
     await mongoServer?.stop();
 });
@@ -111,6 +136,16 @@ test("create and update validation share the same rules", () => {
         null
     );
 
+    assert.equal(
+        parseCreateTaskInput({
+            title: "New task",
+            description: "Some text",
+            completed: false,
+            userId: 2
+        }),
+        null
+    );
+
     assert.deepEqual(
         parseUpdateTaskInput({ description: "  Updated text  " }),
         { description: "Updated text" }
@@ -121,6 +156,7 @@ test("create and update validation share the same rules", () => {
         null
     );
 
+    assert.equal(parseUpdateTaskInput({ userId: 2 }), null);
     assert.equal(parseUpdateTaskInput({}), null);
 });
 
@@ -128,7 +164,7 @@ test("POST assigns incrementing IDs and GET lists persisted tasks", async () => 
     const createTask = async (title: string) => {
         const response = await fetch(`${baseUrl}/api/tasks`, {
             method: "POST",
-            headers: { "content-type": "application/json" },
+            headers: jsonAuthHeaders(),
             body: JSON.stringify({
                 title,
                 description: `${title} description`,
@@ -149,7 +185,9 @@ test("POST assigns incrementing IDs and GET lists persisted tasks", async () => 
     assert.equal(first.data.id, 1);
     assert.equal(second.data.id, 2);
 
-    const listResponse = await fetch(`${baseUrl}/api/tasks`);
+    const listResponse = await fetch(`${baseUrl}/api/tasks`, {
+        headers: authHeaders()
+    });
     assert.equal(listResponse.status, 200);
 
     const list = (await listResponse.json()) as {
@@ -178,7 +216,9 @@ test("POST assigns incrementing IDs and GET lists persisted tasks", async () => 
 });
 
 test("GET paginates tasks and rejects invalid pagination params", async () => {
-    const emptyResponse = await fetch(`${baseUrl}/api/tasks`);
+    const emptyResponse = await fetch(`${baseUrl}/api/tasks`, {
+        headers: authHeaders()
+    });
     assert.equal(emptyResponse.status, 200);
     assert.deepEqual(await emptyResponse.json(), {
         success: true,
@@ -189,7 +229,7 @@ test("GET paginates tasks and rejects invalid pagination params", async () => {
     for (let index = 1; index <= 5; index += 1) {
         const createResponse = await fetch(`${baseUrl}/api/tasks`, {
             method: "POST",
-            headers: { "content-type": "application/json" },
+            headers: jsonAuthHeaders(),
             body: JSON.stringify({
                 title: `Task ${index}`,
                 description: `Task ${index} description`,
@@ -200,7 +240,9 @@ test("GET paginates tasks and rejects invalid pagination params", async () => {
         assert.equal(createResponse.status, 201);
     }
 
-    const pageResponse = await fetch(`${baseUrl}/api/tasks?page=2&limit=2`);
+    const pageResponse = await fetch(`${baseUrl}/api/tasks?page=2&limit=2`, {
+        headers: authHeaders()
+    });
     assert.equal(pageResponse.status, 200);
     assert.deepEqual(await pageResponse.json(), {
         success: true,
@@ -221,14 +263,18 @@ test("GET paginates tasks and rejects invalid pagination params", async () => {
         pagination: { page: 2, limit: 2, total: 5, totalPages: 3 }
     });
 
-    const invalidPageResponse = await fetch(`${baseUrl}/api/tasks?page=0`);
+    const invalidPageResponse = await fetch(`${baseUrl}/api/tasks?page=0`, {
+        headers: authHeaders()
+    });
     assert.equal(invalidPageResponse.status, 400);
     assert.deepEqual(await invalidPageResponse.json(), {
         success: false,
         message: "Invalid pagination parameters"
     });
 
-    const invalidLimitResponse = await fetch(`${baseUrl}/api/tasks?limit=101`);
+    const invalidLimitResponse = await fetch(`${baseUrl}/api/tasks?limit=101`, {
+        headers: authHeaders()
+    });
     assert.equal(invalidLimitResponse.status, 400);
     assert.deepEqual(await invalidLimitResponse.json(), {
         success: false,
@@ -239,7 +285,7 @@ test("GET paginates tasks and rejects invalid pagination params", async () => {
 test("POST and PATCH both trim description and reject extra fields", async () => {
     const createResponse = await fetch(`${baseUrl}/api/tasks`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: jsonAuthHeaders(),
         body: JSON.stringify({
             title: "  New task  ",
             description: "  New description  ",
@@ -260,7 +306,7 @@ test("POST and PATCH both trim description and reject extra fields", async () =>
         `${baseUrl}/api/tasks/${created.data.id}`,
         {
             method: "PATCH",
-            headers: { "content-type": "application/json" },
+            headers: jsonAuthHeaders(),
             body: JSON.stringify({ description: "  Updated description  " })
         }
     );
@@ -277,7 +323,7 @@ test("POST and PATCH both trim description and reject extra fields", async () =>
         `${baseUrl}/api/tasks/${created.data.id}`,
         {
             method: "PATCH",
-            headers: { "content-type": "application/json" },
+            headers: jsonAuthHeaders(),
             body: JSON.stringify({ title: "Changed", id: 99 })
         }
     );
@@ -286,7 +332,7 @@ test("POST and PATCH both trim description and reject extra fields", async () =>
 
     const createExtraResponse = await fetch(`${baseUrl}/api/tasks`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: jsonAuthHeaders(),
         body: JSON.stringify({
             title: "Another task",
             description: "Another description",
@@ -298,8 +344,218 @@ test("POST and PATCH both trim description and reject extra fields", async () =>
     assert.equal(createExtraResponse.status, 400);
 });
 
+test("task routes require a valid bearer token", async () => {
+    for (const [method, path] of [
+        ["GET", "/api/tasks"],
+        ["GET", "/api/tasks/1"],
+        ["PATCH", "/api/tasks/1"],
+        ["DELETE", "/api/tasks/1"]
+    ] as const) {
+        const response = await fetch(`${baseUrl}${path}`, { method });
+
+        assert.equal(response.status, 401, `${method} ${path}`);
+        assert.deepEqual(await response.json(), {
+            success: false,
+            message: "Unauthorized"
+        });
+    }
+
+    const invalidTokenResponse = await fetch(`${baseUrl}/api/tasks`, {
+        method: "POST",
+        headers: {
+            "content-type": "application/json",
+            authorization: "Bearer invalid.token.here"
+        },
+        body: JSON.stringify({
+            title: "Task",
+            description: "Description",
+            completed: false
+        })
+    });
+
+    assert.equal(invalidTokenResponse.status, 401);
+    assert.deepEqual(await invalidTokenResponse.json(), {
+        success: false,
+        message: "Unauthorized"
+    });
+});
+
+test("tasks are scoped to their owner and other users get 404", async () => {
+    const createTask = async (userId: number, title: string) => {
+        const response = await fetch(`${baseUrl}/api/tasks`, {
+            method: "POST",
+            headers: jsonAuthHeaders(userId),
+            body: JSON.stringify({
+                title,
+                description: `${title} description`,
+                completed: false
+            })
+        });
+
+        assert.equal(response.status, 201);
+
+        return (await response.json()) as {
+            data: {
+                id: number;
+                title: string;
+                description: string;
+                completed: boolean;
+            };
+        };
+    };
+
+    const aliceTask = await createTask(1, "Alice task");
+    await createTask(2, "Bob task 1");
+    await createTask(2, "Bob task 2");
+
+    // Owner is stored from the token, while the public Task hides userId.
+    const stored = await TaskModel.findOne({ id: aliceTask.data.id }).lean();
+    assert.equal(stored?.userId, 1);
+    assert.equal("userId" in aliceTask.data, false);
+
+    const aliceListResponse = await fetch(`${baseUrl}/api/tasks`, {
+        headers: authHeaders(1)
+    });
+    assert.equal(aliceListResponse.status, 200);
+    const aliceList = (await aliceListResponse.json()) as {
+        data: Array<{ title: string }>;
+        pagination: { total: number; totalPages: number };
+    };
+    assert.deepEqual(aliceList.data.map((task) => task.title), ["Alice task"]);
+    assert.equal(aliceList.pagination.total, 1);
+    assert.equal(aliceList.pagination.totalPages, 1);
+
+    const bobListResponse = await fetch(`${baseUrl}/api/tasks`, {
+        headers: authHeaders(2)
+    });
+    assert.equal(bobListResponse.status, 200);
+    const bobList = (await bobListResponse.json()) as {
+        data: Array<{ title: string }>;
+        pagination: { total: number; totalPages: number };
+    };
+    assert.deepEqual(bobList.data.map((task) => task.title), [
+        "Bob task 1",
+        "Bob task 2"
+    ]);
+    assert.equal(bobList.pagination.total, 2);
+    assert.equal(bobList.pagination.totalPages, 1);
+
+    // Bob cannot read, update, or delete Alice's task.
+    const bobGet = await fetch(`${baseUrl}/api/tasks/${aliceTask.data.id}`, {
+        headers: authHeaders(2)
+    });
+    assert.equal(bobGet.status, 404);
+    assert.deepEqual(await bobGet.json(), {
+        success: false,
+        message: "Task not found"
+    });
+
+    const bobPatch = await fetch(`${baseUrl}/api/tasks/${aliceTask.data.id}`, {
+        method: "PATCH",
+        headers: jsonAuthHeaders(2),
+        body: JSON.stringify({ title: "Hacked" })
+    });
+    assert.equal(bobPatch.status, 404);
+    assert.deepEqual(await bobPatch.json(), {
+        success: false,
+        message: "Task not found"
+    });
+
+    const bobDelete = await fetch(`${baseUrl}/api/tasks/${aliceTask.data.id}`, {
+        method: "DELETE",
+        headers: authHeaders(2)
+    });
+    assert.equal(bobDelete.status, 404);
+    assert.deepEqual(await bobDelete.json(), {
+        success: false,
+        message: "Task not found"
+    });
+
+    // Alice's task is unchanged and she can still update and delete it.
+    const aliceGet = await fetch(`${baseUrl}/api/tasks/${aliceTask.data.id}`, {
+        headers: authHeaders(1)
+    });
+    assert.equal(aliceGet.status, 200);
+    assert.deepEqual(await aliceGet.json(), {
+        success: true,
+        data: {
+            id: aliceTask.data.id,
+            title: "Alice task",
+            description: "Alice task description",
+            completed: false
+        }
+    });
+
+    const alicePatch = await fetch(`${baseUrl}/api/tasks/${aliceTask.data.id}`, {
+        method: "PATCH",
+        headers: jsonAuthHeaders(1),
+        body: JSON.stringify({ completed: true })
+    });
+    assert.equal(alicePatch.status, 200);
+
+    const aliceDelete = await fetch(`${baseUrl}/api/tasks/${aliceTask.data.id}`, {
+        method: "DELETE",
+        headers: authHeaders(1)
+    });
+    assert.equal(aliceDelete.status, 200);
+
+    const afterDelete = await fetch(`${baseUrl}/api/tasks/${aliceTask.data.id}`, {
+        headers: authHeaders(1)
+    });
+    assert.equal(afterDelete.status, 404);
+});
+
+test("task body cannot set or change userId", async () => {
+    const spoofCreate = await fetch(`${baseUrl}/api/tasks`, {
+        method: "POST",
+        headers: jsonAuthHeaders(1),
+        body: JSON.stringify({
+            title: "Spoofed task",
+            description: "Trying to assign another owner",
+            completed: false,
+            userId: 2
+        })
+    });
+    assert.equal(spoofCreate.status, 400);
+    assert.deepEqual(await spoofCreate.json(), {
+        success: false,
+        message: "Invalid task data"
+    });
+
+    const createResponse = await fetch(`${baseUrl}/api/tasks`, {
+        method: "POST",
+        headers: jsonAuthHeaders(1),
+        body: JSON.stringify({
+            title: "Normal task",
+            description: "Owned by user 1",
+            completed: false
+        })
+    });
+    assert.equal(createResponse.status, 201);
+    const created = (await createResponse.json()) as {
+        data: { id: number };
+    };
+
+    const spoofPatch = await fetch(`${baseUrl}/api/tasks/${created.data.id}`, {
+        method: "PATCH",
+        headers: jsonAuthHeaders(1),
+        body: JSON.stringify({ title: "Changed", userId: 2 })
+    });
+    assert.equal(spoofPatch.status, 400);
+    assert.deepEqual(await spoofPatch.json(), {
+        success: false,
+        message: "Invalid update data"
+    });
+
+    const stored = await TaskModel.findOne({ id: created.data.id }).lean();
+    assert.equal(stored?.userId, 1);
+    assert.equal(stored?.title, "Normal task");
+});
+
 test("invalid and missing task IDs return JSON errors", async () => {
-    const invalidResponse = await fetch(`${baseUrl}/api/tasks/abc`);
+    const invalidResponse = await fetch(`${baseUrl}/api/tasks/abc`, {
+        headers: authHeaders()
+    });
 
     assert.equal(invalidResponse.status, 400);
     assert.deepEqual(await invalidResponse.json(), {
@@ -307,7 +563,9 @@ test("invalid and missing task IDs return JSON errors", async () => {
         message: "Invalid task ID"
     });
 
-    const missingResponse = await fetch(`${baseUrl}/api/tasks/999`);
+    const missingResponse = await fetch(`${baseUrl}/api/tasks/999`, {
+        headers: authHeaders()
+    });
 
     assert.equal(missingResponse.status, 404);
     assert.deepEqual(await missingResponse.json(), {
@@ -319,7 +577,7 @@ test("invalid and missing task IDs return JSON errors", async () => {
 test("malformed JSON and unknown routes return JSON errors", async () => {
     const malformedResponse = await fetch(`${baseUrl}/api/tasks`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: jsonAuthHeaders(),
         body: "{bad"
     });
 
@@ -365,7 +623,9 @@ test("unexpected storage errors return JSON 500 without leaking details", async 
     });
 
     try {
-        const response = await fetch(`${baseUrl}/api/tasks`);
+        const response = await fetch(`${baseUrl}/api/tasks`, {
+            headers: authHeaders()
+        });
 
         assert.equal(response.status, 500);
         assert.deepEqual(await response.json(), {

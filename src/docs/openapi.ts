@@ -11,6 +11,7 @@ export const openApiSpec = {
     servers: [{ url: "/" }],
     tags: [
         { name: "Health" },
+        { name: "Auth" },
         { name: "Tasks" }
     ],
     // Every endpoint exposed by the server, grouped by URL path.
@@ -31,9 +32,219 @@ export const openApiSpec = {
                 }
             }
         },
+        "/api/auth/register": {
+            post: {
+                tags: ["Auth"],
+                summary: "Register a new user",
+                requestBody: {
+                    required: true,
+                    content: {
+                        "application/json": {
+                            schema: { $ref: "#/components/schemas/RegisterInput" }
+                        }
+                    }
+                },
+                responses: {
+                    "201": {
+                        description: "User registered",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/RegisterResponse" }
+                            }
+                        }
+                    },
+                    "400": {
+                        description: "Invalid user data or JSON body",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    },
+                    "409": {
+                        description: "Email already registered",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    },
+                    "500": {
+                        description: "Internal server error",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/auth/login": {
+            post: {
+                tags: ["Auth"],
+                summary: "Log in and receive a JWT access token",
+                requestBody: {
+                    required: true,
+                    content: {
+                        "application/json": {
+                            schema: { $ref: "#/components/schemas/LoginInput" }
+                        }
+                    }
+                },
+                responses: {
+                    "200": {
+                        description: "Login successful",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/LoginResponse" }
+                            }
+                        }
+                    },
+                    "400": {
+                        description: "Invalid login data or JSON body",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    },
+                    "401": {
+                        description: "Invalid email or password",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    },
+                    "500": {
+                        description: "Internal server error",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/auth/forgot-password": {
+            post: {
+                tags: ["Auth"],
+                summary: "Request a password reset email",
+                requestBody: {
+                    required: true,
+                    content: {
+                        "application/json": {
+                            schema: { $ref: "#/components/schemas/ForgotPasswordInput" }
+                        }
+                    }
+                },
+                responses: {
+                    "200": {
+                        description: "Reset link sent if the email exists",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/MessageResponse" }
+                            }
+                        }
+                    },
+                    "400": {
+                        description: "Invalid email or JSON body",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    },
+                    "500": {
+                        description: "Internal server error",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/auth/reset-password": {
+            post: {
+                tags: ["Auth"],
+                summary: "Reset a password with a reset token",
+                requestBody: {
+                    required: true,
+                    content: {
+                        "application/json": {
+                            schema: { $ref: "#/components/schemas/ResetPasswordInput" }
+                        }
+                    }
+                },
+                responses: {
+                    "200": {
+                        description: "Password reset successfully",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/MessageResponse" }
+                            }
+                        }
+                    },
+                    "400": {
+                        description: "Invalid reset data, token, or expired token",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    },
+                    "500": {
+                        description: "Internal server error",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/auth/me": {
+            get: {
+                tags: ["Auth"],
+                summary: "Get the authenticated user",
+                security: [{ bearerAuth: [] }],
+                responses: {
+                    "200": {
+                        description: "Current user returned",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/UserResponse" }
+                            }
+                        }
+                    },
+                    "401": {
+                        description: "Missing, invalid, or expired token",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    },
+                    "500": {
+                        description: "Internal server error",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/tasks": {
             get: {
                 tags: ["Tasks"],
+                security: [{ bearerAuth: [] }],
                 summary: "List tasks with pagination",
                 parameters: [
                     {
@@ -73,6 +284,14 @@ export const openApiSpec = {
                             }
                         }
                     },
+                    "401": {
+                        description: "Missing or invalid bearer token",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    },
                     "500": {
                         description: "Internal server error",
                         content: {
@@ -85,6 +304,7 @@ export const openApiSpec = {
             },
             post: {
                 tags: ["Tasks"],
+                security: [{ bearerAuth: [] }],
                 summary: "Create a task",
                 requestBody: {
                     required: true,
@@ -111,6 +331,14 @@ export const openApiSpec = {
                             }
                         }
                     },
+                    "401": {
+                        description: "Missing or invalid bearer token",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    },
                     "500": {
                         description: "Internal server error",
                         content: {
@@ -129,6 +357,7 @@ export const openApiSpec = {
             ],
             get: {
                 tags: ["Tasks"],
+                security: [{ bearerAuth: [] }],
                 summary: "Get a task by ID",
                 responses: {
                     "200": {
@@ -141,6 +370,14 @@ export const openApiSpec = {
                     },
                     "400": {
                         description: "Invalid task ID",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    },
+                    "401": {
+                        description: "Missing or invalid bearer token",
                         content: {
                             "application/json": {
                                 schema: { $ref: "#/components/schemas/ErrorResponse" }
@@ -167,6 +404,7 @@ export const openApiSpec = {
             },
             patch: {
                 tags: ["Tasks"],
+                security: [{ bearerAuth: [] }],
                 summary: "Update a task by ID",
                 requestBody: {
                     required: true,
@@ -193,6 +431,14 @@ export const openApiSpec = {
                             }
                         }
                     },
+                    "401": {
+                        description: "Missing or invalid bearer token",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    },
                     "404": {
                         description: "Task not found",
                         content: {
@@ -213,6 +459,7 @@ export const openApiSpec = {
             },
             delete: {
                 tags: ["Tasks"],
+                security: [{ bearerAuth: [] }],
                 summary: "Delete a task by ID",
                 responses: {
                     "200": {
@@ -225,6 +472,14 @@ export const openApiSpec = {
                     },
                     "400": {
                         description: "Invalid task ID",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    },
+                    "401": {
+                        description: "Missing or invalid bearer token",
                         content: {
                             "application/json": {
                                 schema: { $ref: "#/components/schemas/ErrorResponse" }
@@ -262,8 +517,72 @@ export const openApiSpec = {
                 schema: { type: "integer", minimum: 1 }
             }
         },
-        // Request and response body shapes for the task API.
+        securitySchemes: {
+            bearerAuth: {
+                type: "http",
+                scheme: "bearer",
+                bearerFormat: "JWT"
+            }
+        },
+        // Request and response body shapes for the API.
         schemas: {
+            LoginInput: {
+                type: "object",
+                additionalProperties: false,
+                required: ["email", "password"],
+                properties: {
+                    email: { type: "string", format: "email" },
+                    password: { type: "string", minLength: 1 }
+                }
+            },
+            ForgotPasswordInput: {
+                type: "object",
+                additionalProperties: false,
+                required: ["email"],
+                properties: {
+                    email: { type: "string", format: "email" }
+                }
+            },
+            ResetPasswordInput: {
+                type: "object",
+                additionalProperties: false,
+                required: ["token", "newPassword"],
+                properties: {
+                    token: { type: "string", minLength: 1 },
+                    newPassword: { type: "string", minLength: 8 }
+                }
+            },
+            // Registration body: password is hashed before storage, never returned.
+            RegisterInput: {
+                type: "object",
+                additionalProperties: false,
+                required: ["name", "email", "password"],
+                properties: {
+                    name: { type: "string", minLength: 1, pattern: "\\S" },
+                    email: { type: "string", format: "email" },
+                    password: { type: "string", minLength: 8 }
+                }
+            },
+            // Public user shape returned by auth endpoints.
+            User: {
+                type: "object",
+                additionalProperties: false,
+                required: ["id", "name", "email"],
+                properties: {
+                    id: { type: "integer", minimum: 1 },
+                    name: { type: "string", minLength: 1 },
+                    email: { type: "string", format: "email" }
+                }
+            },
+            LoginData: {
+                type: "object",
+                additionalProperties: false,
+                required: ["token", "user"],
+                properties: {
+                    token: { type: "string" },
+                    user: { $ref: "#/components/schemas/User" }
+                }
+            },
             // Public task shape returned by GET, POST, PATCH and DELETE.
             Task: {
                 type: "object",
@@ -307,7 +626,16 @@ export const openApiSpec = {
                     message: { type: "string" }
                 }
             },
-            // Shape used for every 400, 404 and 500 error response.
+            MessageResponse: {
+                type: "object",
+                additionalProperties: false,
+                required: ["success", "message"],
+                properties: {
+                    success: { type: "boolean", enum: [true] },
+                    message: { type: "string" }
+                }
+            },
+            // Shape used for every error response.
             ErrorResponse: {
                 type: "object",
                 additionalProperties: false,
@@ -315,6 +643,35 @@ export const openApiSpec = {
                 properties: {
                     success: { type: "boolean", enum: [false] },
                     message: { type: "string" }
+                }
+            },
+            RegisterResponse: {
+                type: "object",
+                additionalProperties: false,
+                required: ["success", "message", "data"],
+                properties: {
+                    success: { type: "boolean", enum: [true] },
+                    message: { type: "string" },
+                    data: { $ref: "#/components/schemas/User" }
+                }
+            },
+            LoginResponse: {
+                type: "object",
+                additionalProperties: false,
+                required: ["success", "message", "data"],
+                properties: {
+                    success: { type: "boolean", enum: [true] },
+                    message: { type: "string" },
+                    data: { $ref: "#/components/schemas/LoginData" }
+                }
+            },
+            UserResponse: {
+                type: "object",
+                additionalProperties: false,
+                required: ["success", "data"],
+                properties: {
+                    success: { type: "boolean", enum: [true] },
+                    data: { $ref: "#/components/schemas/User" }
                 }
             },
             TaskResponse: {

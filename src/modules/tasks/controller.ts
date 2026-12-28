@@ -10,11 +10,27 @@ import {
     parseUpdateTaskInput
 } from "./validation.ts";
 
-// GET /api/tasks - return one page of tasks with pagination metadata.
-async function getAllTasks(
-    req: Request,
-    res: Response
-): Promise<void> {
+// Routes already run requireAuth; this guard keeps handlers safe if reused.
+function getAuthenticatedUserId(req: Request, res: Response): number | undefined {
+    if (req.userId === undefined) {
+        res.status(401).json({
+            success: false,
+            message: "Unauthorized"
+        });
+        return undefined;
+    }
+
+    return req.userId;
+}
+
+// GET /api/tasks - return one page of the current user's tasks.
+async function getAllTasks(req: Request, res: Response): Promise<void> {
+    const userId = getAuthenticatedUserId(req, res);
+
+    if (userId === undefined) {
+        return;
+    }
+
     const pagination = parsePaginationQuery(req.query);
 
     if (!pagination) {
@@ -26,6 +42,7 @@ async function getAllTasks(
     }
 
     const { tasks, total } = await taskRepository.findPage(
+        userId,
         pagination.page,
         pagination.limit
     );
@@ -42,11 +59,14 @@ async function getAllTasks(
     });
 }
 
-// GET /api/tasks/:id - validate the id, then return the matching task.
-async function getTaskById(
-    req: Request,
-    res: Response
-): Promise<void> {
+// GET /api/tasks/:id - validate the id, then return the matching owned task.
+async function getTaskById(req: Request, res: Response): Promise<void> {
+    const userId = getAuthenticatedUserId(req, res);
+
+    if (userId === undefined) {
+        return;
+    }
+
     // parseTaskId returns null for non-positive or non-integer values.
     const id = parseTaskId(req.params.id);
 
@@ -58,9 +78,9 @@ async function getTaskById(
         return;
     }
 
-    const task = await taskRepository.findById(id);
+    const task = await taskRepository.findById(userId, id);
 
-    // A missing task is a 404, not a server error.
+    // Missing task and another user's task both return 404.
     if (!task) {
         res.status(404).json({
             success: false,
@@ -75,12 +95,16 @@ async function getTaskById(
     });
 }
 
-// POST /api/tasks - validate the body, create a task, and return 201.
-async function createTask(
-    req: Request,
-    res: Response
-): Promise<void> {
-    // Shared validation trims strings and rejects missing or unknown fields.
+// POST /api/tasks - validate the body and create a task for the current user.
+async function createTask(req: Request, res: Response): Promise<void> {
+    const userId = getAuthenticatedUserId(req, res);
+
+    if (userId === undefined) {
+        return;
+    }
+
+    // Shared validation trims strings and rejects missing or unknown fields
+    // (including any attempt to spoof userId).
     const input = parseCreateTaskInput(req.body);
 
     if (!input) {
@@ -91,7 +115,7 @@ async function createTask(
         return;
     }
 
-    const newTask = await taskRepository.create(input);
+    const newTask = await taskRepository.create(userId, input);
 
     // 201 means a new resource was created.
     res.status(201).json({
@@ -102,10 +126,13 @@ async function createTask(
 }
 
 // PATCH /api/tasks/:id - update only the fields sent in the body.
-async function updateTask(
-    req: Request,
-    res: Response
-): Promise<void> {
+async function updateTask(req: Request, res: Response): Promise<void> {
+    const userId = getAuthenticatedUserId(req, res);
+
+    if (userId === undefined) {
+        return;
+    }
+
     const id = parseTaskId(req.params.id);
 
     if (id === null) {
@@ -127,9 +154,9 @@ async function updateTask(
         return;
     }
 
-    const updatedTask = await taskRepository.update(id, input);
+    const updatedTask = await taskRepository.update(userId, id, input);
 
-    // undefined means no task with this id exists.
+    // undefined means this user has no task with this id.
     if (!updatedTask) {
         res.status(404).json({
             success: false,
@@ -145,11 +172,14 @@ async function updateTask(
     });
 }
 
-// DELETE /api/tasks/:id - delete a task and return the removed task.
-async function deleteTask(
-    req: Request,
-    res: Response
-): Promise<void> {
+// DELETE /api/tasks/:id - delete an owned task and return the removed task.
+async function deleteTask(req: Request, res: Response): Promise<void> {
+    const userId = getAuthenticatedUserId(req, res);
+
+    if (userId === undefined) {
+        return;
+    }
+
     const id = parseTaskId(req.params.id);
 
     if (id === null) {
@@ -160,7 +190,7 @@ async function deleteTask(
         return;
     }
 
-    const deletedTask = await taskRepository.deleteById(id);
+    const deletedTask = await taskRepository.deleteById(userId, id);
 
     if (!deletedTask) {
         res.status(404).json({

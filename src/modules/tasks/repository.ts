@@ -1,12 +1,13 @@
-import { CounterModel, TaskModel } from "./model.ts";
-import type { CreateTaskInput, Task, UpdateTaskInput } from "./types.ts";
+import { nextSequence } from "../shared/counter.ts";
+import { TaskModel } from "./model.ts";
+import type { CreateTaskInput, Task, TaskRecord, UpdateTaskInput } from "./types.ts";
 
 // Repository is the only layer that talks to MongoDB.
 // It returns plain Task objects without Mongoose internals like _id or __v.
 const TASK_COUNTER_ID = "tasks";
 
-// Keep only the fields that belong to the public Task shape.
-function toTask(task: Task): Task {
+// Keep only the fields that belong to the public Task shape (owner stays internal).
+function toTask(task: TaskRecord): Task {
     return {
         id: task.id,
         title: task.title,
@@ -15,34 +16,19 @@ function toTask(task: Task): Task {
     };
 }
 
-// Atomically reserve the next numeric task ID.
-// $inc runs inside MongoDB, so two concurrent requests cannot get the same ID.
-async function nextTaskId(): Promise<number> {
-    const counter = await CounterModel.findOneAndUpdate(
-        { _id: TASK_COUNTER_ID },
-        { $inc: { seq: 1 } },
-        // Create the counter on first use and return it after incrementing.
-        { returnDocument: "after", upsert: true }
-    ).lean();
-
-    if (!counter) {
-        throw new Error("Failed to generate task ID");
-    }
-
-    return counter.seq;
-}
-
 // .lean() returns plain objects instead of hydrated Mongoose documents.
 // Sorting by id keeps pages stable; skip/limit prevents loading the whole collection.
 async function findPage(
+    userId: number,
     page: number,
     limit: number
 ): Promise<{ tasks: Task[]; total: number }> {
     const skip = (page - 1) * limit;
+    const filter = { userId };
 
     const [tasks, total] = await Promise.all([
-        TaskModel.find().sort({ id: 1 }).skip(skip).limit(limit).lean(),
-        TaskModel.countDocuments()
+        TaskModel.find(filter).sort({ id: 1 }).skip(skip).limit(limit).lean(),
+        TaskModel.countDocuments(filter)
     ]);
 
     return {
@@ -51,17 +37,18 @@ async function findPage(
     };
 }
 
-async function findById(id: number): Promise<Task | undefined> {
+async function findById(userId: number, id: number): Promise<Task | undefined> {
     // Mongoose returns null when nothing matches; the controller expects undefined.
-    const task = await TaskModel.findOne({ id }).lean();
+    const task = await TaskModel.findOne({ id, userId }).lean();
 
     return task ? toTask(task) : undefined;
 }
 
-async function create(input: CreateTaskInput): Promise<Task> {
+async function create(userId: number, input: CreateTaskInput): Promise<Task> {
     // Reserve the next id, then insert the already-validated task fields.
     const task = await TaskModel.create({
-        id: await nextTaskId(),
+        id: await nextSequence(TASK_COUNTER_ID),
+        userId,
         ...input
     });
 
@@ -69,13 +56,14 @@ async function create(input: CreateTaskInput): Promise<Task> {
 }
 
 async function update(
+    userId: number,
     id: number,
     input: UpdateTaskInput
 ): Promise<Task | undefined> {
-    // $set updates only the supplied fields.
+    // The { id, userId } filter prevents updating another user's task.
     // returnDocument: "after" returns the updated task; runValidators applies schema rules.
     const task = await TaskModel.findOneAndUpdate(
-        { id },
+        { id, userId },
         { $set: input },
         { returnDocument: "after", runValidators: true }
     ).lean();
@@ -83,9 +71,9 @@ async function update(
     return task ? toTask(task) : undefined;
 }
 
-async function deleteById(id: number): Promise<Task | undefined> {
-    // Returns the deleted task, or null if no task has this id.
-    const task = await TaskModel.findOneAndDelete({ id }).lean();
+async function deleteById(userId: number, id: number): Promise<Task | undefined> {
+    // Returns the deleted task, or null if this user has no task with this id.
+    const task = await TaskModel.findOneAndDelete({ id, userId }).lean();
 
     return task ? toTask(task) : undefined;
 }

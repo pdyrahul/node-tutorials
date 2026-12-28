@@ -1,4 +1,4 @@
-// Shape returned by the API and stored in the MongoDB tasks collection.
+// Public shape returned by the API and stored in the MongoDB tasks collection.
 export interface Task {
     id: number;
     title: string;
@@ -6,7 +6,12 @@ export interface Task {
     completed: boolean;
 }
 
-// POST input: the server generates id, so clients send the other fields.
+// Stored shape adds the owner; userId is derived from the JWT, never the body.
+export interface TaskRecord extends Task {
+    userId: number;
+}
+
+// POST input: the server generates id and derives userId from the access token.
 export type CreateTaskInput = Omit<Task, "id">;
 
 // PATCH input: any subset of editable fields is allowed.

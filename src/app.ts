@@ -1,6 +1,7 @@
 import express, { Request, Response, NextFunction } from "express";
 import swaggerUi from "swagger-ui-express";
 import { openApiSpec } from "./docs/openapi.ts";
+import authRoutes from "./modules/auth/routes.ts";
 import taskRoutes from "./modules/tasks/routes.ts";
 
 const app = express();
@@ -26,6 +27,9 @@ app.use("/docs", swaggerUi.serve, swaggerUi.setup(openApiSpec));
 
 // Mount task routes under /api/tasks. Paths inside routes.ts are relative to this.
 app.use("/api/tasks", taskRoutes);
+
+// Mount auth routes under /api/auth.
+app.use("/api/auth", authRoutes);
 
 // Catch-all 404: keep this after all routes so valid routes are not shadowed.
 app.use((_req: Request, res: Response) => {

@@ -46,6 +46,7 @@ before(async () => {
     mongoServer = await MongoMemoryServer.create();
     process.env.MONGODB_URI = mongoServer.getUri("tasks_test");
     process.env.JWT_SECRET = TEST_JWT_SECRET;
+    process.env.CLIENT_URL = "http://localhost:3000";
     await connectDB();
 
     await new Promise<void>((resolve) => {
@@ -79,6 +80,7 @@ after(async () => {
 
     delete process.env.MONGODB_URI;
     delete process.env.JWT_SECRET;
+    delete process.env.CLIENT_URL;
     await disconnectDB();
     await mongoServer?.stop();
 });
@@ -774,6 +776,81 @@ test("malformed JSON and unknown routes return JSON errors", async () => {
         success: false,
         message: "Route not found"
     });
+});
+
+test("sets security headers and allows CORS only for configured origins", async () => {
+    // helmet sets browser protection headers on every response.
+    const response = await fetch(`${baseUrl}/`, {
+        headers: { origin: "http://localhost:3000" }
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal(
+        response.headers.get("x-content-type-options"),
+        "nosniff"
+    );
+    assert.ok(response.headers.get("x-frame-options"));
+    assert.equal(response.headers.get("content-security-policy"), null);
+
+    // The frontend origin from CLIENT_URL is allowed...
+    assert.equal(
+        response.headers.get("access-control-allow-origin"),
+        "http://localhost:3000"
+    );
+
+    // ...while any other origin gets no CORS header and browsers block it.
+    const blockedResponse = await fetch(`${baseUrl}/`, {
+        headers: { origin: "http://evil.example" }
+    });
+
+    assert.equal(blockedResponse.status, 200);
+    assert.equal(blockedResponse.headers.get("access-control-allow-origin"), null);
+
+    // Preflight OPTIONS from the allowed origin succeeds.
+    const preflightResponse = await fetch(`${baseUrl}/api/tasks`, {
+        method: "OPTIONS",
+        headers: {
+            origin: "http://localhost:3000",
+            "access-control-request-method": "POST"
+        }
+    });
+
+    assert.equal(preflightResponse.status, 204);
+    assert.equal(
+        preflightResponse.headers.get("access-control-allow-origin"),
+        "http://localhost:3000"
+    );
+});
+
+test("rejects JSON bodies larger than the 10kb limit with 413", async () => {
+    const oversizedResponse = await fetch(`${baseUrl}/api/tasks`, {
+        method: "POST",
+        headers: jsonAuthHeaders(),
+        body: JSON.stringify({
+            title: "x".repeat(11 * 1024),
+            description: "Way over the limit",
+            completed: false
+        })
+    });
+
+    assert.equal(oversizedResponse.status, 413);
+    assert.deepEqual(await oversizedResponse.json(), {
+        success: false,
+        message: "Request body too large"
+    });
+
+    // Small bodies keep flowing normally after the rejection.
+    const normalResponse = await fetch(`${baseUrl}/api/tasks`, {
+        method: "POST",
+        headers: jsonAuthHeaders(),
+        body: JSON.stringify({
+            title: "Small task",
+            description: "Under the limit",
+            completed: false
+        })
+    });
+
+    assert.equal(normalResponse.status, 201);
 });
 
 test("serves the OpenAPI spec and Swagger UI", async () => {

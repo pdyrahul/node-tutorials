@@ -11,8 +11,8 @@ import { CounterModel } from "../src/modules/shared/counter.ts";
 import { TaskModel } from "../src/modules/tasks/model.ts";
 import {
     parseCreateTaskInput,
-    parsePaginationQuery,
     parseTaskId,
+    parseTaskListQuery,
     parseUpdateTaskInput
 } from "../src/modules/tasks/validation.ts";
 
@@ -91,25 +91,65 @@ test("parseTaskId accepts positive integers only", () => {
     assert.equal(parseTaskId("abc"), null);
 });
 
-test("parsePaginationQuery applies defaults and validates page and limit", () => {
-    assert.deepEqual(parsePaginationQuery({}), { page: 1, limit: 20 });
-    assert.deepEqual(parsePaginationQuery({ page: "2", limit: "10" }), {
-        page: 2,
-        limit: 10
-    });
-    assert.deepEqual(parsePaginationQuery({ limit: "100" }), {
+test("parseTaskListQuery applies defaults and validates all list params", () => {
+    assert.deepEqual(parseTaskListQuery({}), {
         page: 1,
-        limit: 100
+        limit: 20,
+        sort: "id",
+        order: "asc"
+    });
+    assert.deepEqual(parseTaskListQuery({ page: "2", limit: "10" }), {
+        page: 2,
+        limit: 10,
+        sort: "id",
+        order: "asc"
+    });
+    assert.deepEqual(parseTaskListQuery({ limit: "100" }), {
+        page: 1,
+        limit: 100,
+        sort: "id",
+        order: "asc"
+    });
+    assert.deepEqual(
+        parseTaskListQuery({
+            search: "  report  ",
+            completed: "true",
+            sort: "title",
+            order: "desc"
+        }),
+        {
+            page: 1,
+            limit: 20,
+            search: "report",
+            completed: true,
+            sort: "title",
+            order: "desc"
+        }
+    );
+    assert.deepEqual(parseTaskListQuery({ completed: "false", search: "   " }), {
+        page: 1,
+        limit: 20,
+        completed: false,
+        sort: "id",
+        order: "asc"
     });
 
-    assert.equal(parsePaginationQuery({ page: "0" }), null);
-    assert.equal(parsePaginationQuery({ page: "-1" }), null);
-    assert.equal(parsePaginationQuery({ page: "1.5" }), null);
-    assert.equal(parsePaginationQuery({ page: "abc" }), null);
-    assert.equal(parsePaginationQuery({ page: "" }), null);
-    assert.equal(parsePaginationQuery({ limit: "0" }), null);
-    assert.equal(parsePaginationQuery({ limit: "101" }), null);
-    assert.equal(parsePaginationQuery({ page: ["1", "2"] }), null);
+    assert.equal(parseTaskListQuery({ page: "0" }), null);
+    assert.equal(parseTaskListQuery({ page: "-1" }), null);
+    assert.equal(parseTaskListQuery({ page: "1.5" }), null);
+    assert.equal(parseTaskListQuery({ page: "abc" }), null);
+    assert.equal(parseTaskListQuery({ page: "" }), null);
+    assert.equal(parseTaskListQuery({ limit: "0" }), null);
+    assert.equal(parseTaskListQuery({ limit: "101" }), null);
+    assert.equal(parseTaskListQuery({ page: ["1", "2"] }), null);
+    assert.equal(parseTaskListQuery({ completed: "yes" }), null);
+    assert.equal(parseTaskListQuery({ completed: ["true"] }), null);
+    assert.equal(parseTaskListQuery({ sort: "userId" }), null);
+    assert.equal(parseTaskListQuery({ order: "up" }), null);
+    assert.equal(parseTaskListQuery({ search: ["report"] }), null);
+    assert.equal(parseTaskListQuery({ search: "x".repeat(101) }), null);
+    assert.equal(parseTaskListQuery({ unknown: "1" }), null);
+    assert.equal(parseTaskListQuery(null), null);
 });
 
 test("create and update validation share the same rules", () => {
@@ -269,7 +309,7 @@ test("GET paginates tasks and rejects invalid pagination params", async () => {
     assert.equal(invalidPageResponse.status, 400);
     assert.deepEqual(await invalidPageResponse.json(), {
         success: false,
-        message: "Invalid pagination parameters"
+        message: "Invalid query parameters"
     });
 
     const invalidLimitResponse = await fetch(`${baseUrl}/api/tasks?limit=101`, {
@@ -278,8 +318,148 @@ test("GET paginates tasks and rejects invalid pagination params", async () => {
     assert.equal(invalidLimitResponse.status, 400);
     assert.deepEqual(await invalidLimitResponse.json(), {
         success: false,
-        message: "Invalid pagination parameters"
+        message: "Invalid query parameters"
     });
+});
+
+test("GET searches, filters, sorts, and paginates the filtered result set", async () => {
+    const tasks = [
+        { title: "Write report", description: "Quarterly report draft", completed: false },
+        { title: "Fix C++ bug", description: "Escape [brackets] safely", completed: true },
+        { title: "Buy milk", description: "Grocery report notes", completed: false },
+        { title: "Alpha task", description: "Nothing here", completed: true },
+        { title: "Zeta task", description: "REPORT final", completed: true }
+    ];
+
+    for (const task of tasks) {
+        const response = await fetch(`${baseUrl}/api/tasks`, {
+            method: "POST",
+            headers: jsonAuthHeaders(),
+            body: JSON.stringify(task)
+        });
+        assert.equal(response.status, 201);
+    }
+
+    // Another user's matching task must never appear in these results.
+    const otherUserResponse = await fetch(`${baseUrl}/api/tasks`, {
+        method: "POST",
+        headers: jsonAuthHeaders(2),
+        body: JSON.stringify({
+            title: "Report hidden",
+            description: "Other user's task",
+            completed: true
+        })
+    });
+    assert.equal(otherUserResponse.status, 201);
+
+    type ListBody = {
+        data: Array<{ id: number; title: string }>;
+        pagination: { page: number; limit: number; total: number; totalPages: number };
+    };
+
+    const getList = async (query: string): Promise<ListBody> => {
+        const response = await fetch(`${baseUrl}/api/tasks${query}`, {
+            headers: authHeaders()
+        });
+        assert.equal(response.status, 200);
+        return (await response.json()) as ListBody;
+    };
+
+    const searchResponse = await getList("?search=report");
+    assert.deepEqual(
+        searchResponse.data.map((task) => task.id),
+        [1, 3, 5]
+    );
+    assert.deepEqual(searchResponse.pagination, {
+        page: 1,
+        limit: 20,
+        total: 3,
+        totalPages: 1
+    });
+
+    // Search input is matched literally, even with regex metacharacters.
+    const plusSearch = await getList(
+        `?search=${encodeURIComponent("C++")}`
+    );
+    assert.deepEqual(
+        plusSearch.data.map((task) => task.id),
+        [2]
+    );
+    const bracketsSearch = await getList(
+        `?search=${encodeURIComponent("[brackets]")}`
+    );
+    assert.deepEqual(
+        bracketsSearch.data.map((task) => task.id),
+        [2]
+    );
+
+    const incompleteResponse = await getList("?completed=false");
+    assert.deepEqual(
+        incompleteResponse.data.map((task) => task.id),
+        [1, 3]
+    );
+    const completedResponse = await getList("?completed=true");
+    assert.deepEqual(
+        completedResponse.data.map((task) => task.id),
+        [2, 4, 5]
+    );
+
+    const titleDesc = await getList("?sort=title&order=desc");
+    assert.deepEqual(
+        titleDesc.data.map((task) => task.id),
+        [5, 1, 2, 3, 4]
+    );
+    const titleAsc = await getList("?sort=title&order=asc");
+    assert.deepEqual(
+        titleAsc.data.map((task) => task.id),
+        [4, 3, 2, 1, 5]
+    );
+
+    const idDesc = await getList("?sort=id&order=desc");
+    assert.deepEqual(
+        idDesc.data.map((task) => task.id),
+        [5, 4, 3, 2, 1]
+    );
+
+    const completedAsc = await getList("?sort=completed&order=asc");
+    assert.deepEqual(
+        completedAsc.data.map((task) => task.id),
+        [1, 3, 2, 4, 5]
+    );
+
+    const combined = await getList(
+        "?search=report&completed=false&sort=id&order=desc&page=1&limit=1"
+    );
+    assert.deepEqual(
+        combined.data.map((task) => task.id),
+        [3]
+    );
+    assert.deepEqual(combined.pagination, {
+        page: 1,
+        limit: 1,
+        total: 2,
+        totalPages: 2
+    });
+
+    // Empty search is ignored; invalid list params return JSON 400.
+    const emptySearch = await getList("?search=");
+    assert.equal(emptySearch.data.length, 5);
+
+    for (const invalidQuery of [
+        "?completed=yes",
+        "?sort=userId",
+        "?order=up",
+        "?unknown=1"
+    ]) {
+        const response = await fetch(`${baseUrl}/api/tasks${invalidQuery}`, {
+            headers: authHeaders()
+        });
+        assert.equal(response.status, 400);
+        assert.deepEqual(await response.json(), {
+            success: false,
+            message: "Invalid query parameters"
+        });
+    }
 });
 
 test("POST and PATCH both trim description and reject extra fields", async () => {

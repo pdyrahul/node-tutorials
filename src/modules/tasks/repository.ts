@@ -1,6 +1,13 @@
+import type { QueryFilter } from "mongoose";
 import { nextSequence } from "../shared/counter.ts";
 import { TaskModel } from "./model.ts";
-import type { CreateTaskInput, Task, TaskRecord, UpdateTaskInput } from "./types.ts";
+import type {
+    CreateTaskInput,
+    Task,
+    TaskListQuery,
+    TaskRecord,
+    UpdateTaskInput
+} from "./types.ts";
 
 // Repository is the only layer that talks to MongoDB.
 // It returns plain Task objects without Mongoose internals like _id or __v.
@@ -16,18 +23,43 @@ function toTask(task: TaskRecord): Task {
     };
 }
 
+// User input is matched literally, so regex metacharacters like . * + ? are escaped.
+function escapeRegex(value: string): string {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 // .lean() returns plain objects instead of hydrated Mongoose documents.
-// Sorting by id keeps pages stable; skip/limit prevents loading the whole collection.
+// Search/filter apply before pagination so total reflects the filtered result set.
 async function findPage(
     userId: number,
-    page: number,
-    limit: number
+    query: TaskListQuery
 ): Promise<{ tasks: Task[]; total: number }> {
-    const skip = (page - 1) * limit;
-    const filter = { userId };
+    const skip = (query.page - 1) * query.limit;
+    const filter: QueryFilter<TaskRecord> = { userId };
+
+    if (query.completed !== undefined) {
+        filter.completed = query.completed;
+    }
+
+    if (query.search) {
+        const pattern = new RegExp(escapeRegex(query.search), "i");
+        filter.$or = [{ title: pattern }, { description: pattern }];
+    }
+
+    // Whitelisted sort field; id tie-breaker keeps pagination stable across pages.
+    const direction = query.order === "asc" ? 1 : -1;
+    const sort: Record<string, 1 | -1> = { [query.sort]: direction };
+
+    if (query.sort !== "id") {
+        sort.id = 1;
+    }
 
     const [tasks, total] = await Promise.all([
-        TaskModel.find(filter).sort({ id: 1 }).skip(skip).limit(limit).lean(),
+        TaskModel.find(filter)
+            .sort(sort)
+            .skip(skip)
+            .limit(query.limit)
+            .lean(),
         TaskModel.countDocuments(filter)
     ]);
 

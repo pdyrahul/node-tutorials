@@ -1,13 +1,25 @@
 import express, { Request, Response, NextFunction } from "express";
+import helmet from "helmet";
+import cors from "cors";
 import swaggerUi from "swagger-ui-express";
 import { openApiSpec } from "./docs/openapi.ts";
+import { corsOptionsDelegate } from "./middleware/security.ts";
 import authRoutes from "./modules/auth/routes.ts";
 import taskRoutes from "./modules/tasks/routes.ts";
 
 const app = express();
 
+// Security headers (HSTS, nosniff, frame protection...) on every response.
+// CSP is disabled because Swagger UI needs inline scripts and this service
+// serves JSON, not user-facing HTML; all other helmet headers stay on.
+app.use(helmet({ contentSecurityPolicy: false }));
+
+// Browsers may only call the API from origins listed in CLIENT_URL.
+app.use(cors(corsOptionsDelegate));
+
 // Parse JSON bodies. Malformed JSON is forwarded to the error handler below.
-app.use(express.json());
+// The 10kb cap stops oversized payloads before they eat memory or CPU.
+app.use(express.json({ limit: "10kb" }));
 
 // Simple health/root endpoint.
 app.get("/", (req: Request, res: Response) => {
@@ -47,6 +59,20 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
         res.status(400).json({
             success: false,
             message: "Invalid JSON body"
+        });
+        return;
+    }
+
+    // express.json() rejects bodies above the configured limit with status 413.
+    if (
+        typeof err === "object" &&
+        err !== null &&
+        "status" in err &&
+        (err as { status?: unknown }).status === 413
+    ) {
+        res.status(413).json({
+            success: false,
+            message: "Request body too large"
         });
         return;
     }

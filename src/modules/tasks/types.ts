@@ -17,8 +17,18 @@ export type CreateTaskInput = Omit<Task, "id">;
 // PATCH input: any subset of editable fields is allowed.
 export type UpdateTaskInput = Partial<CreateTaskInput>;
 
-// Validated pagination parameters for GET /api/tasks.
-export interface PaginationParams {
+// Whitelisted fields clients may sort the task list by.
+export type TaskSortField = "id" | "title" | "completed";
+
+// Sort direction for the task list.
+export type SortOrder = "asc" | "desc";
+
+// Validated query parameters for GET /api/tasks.
+export interface TaskListQuery {
     page: number;
     limit: number;
+    search?: string;
+    completed?: boolean;
+    sort: TaskSortField;
+    order: SortOrder;
 }

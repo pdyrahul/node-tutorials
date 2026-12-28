@@ -245,7 +245,9 @@ export const openApiSpec = {
             get: {
                 tags: ["Tasks"],
                 security: [{ bearerAuth: [] }],
-                summary: "List tasks with pagination",
+                summary: "List, search, filter, and sort tasks with pagination",
+                description:
+                    "Returns the current user's tasks. Defaults: page=1, limit=20, sort=id, order=asc. Unknown or invalid query parameters return 400.",
                 parameters: [
                     {
                         name: "page",
@@ -265,6 +267,43 @@ export const openApiSpec = {
                             maximum: 100,
                             default: 20
                         }
+                    },
+                    {
+                        name: "search",
+                        in: "query",
+                        required: false,
+                        description:
+                            "Case-insensitive literal substring matched against title or description (max 100 chars; empty is ignored)",
+                        schema: { type: "string", maxLength: 100 }
+                    },
+                    {
+                        name: "completed",
+                        in: "query",
+                        required: false,
+                        description: "Filter by completion status",
+                        schema: { type: "boolean" }
+                    },
+                    {
+                        name: "sort",
+                        in: "query",
+                        required: false,
+                        description: "Field to sort by (default id)",
+                        schema: {
+                            type: "string",
+                            enum: ["id", "title", "completed"],
+                            default: "id"
+                        }
+                    },
+                    {
+                        name: "order",
+                        in: "query",
+                        required: false,
+                        description: "Sort direction (default asc)",
+                        schema: {
+                            type: "string",
+                            enum: ["asc", "desc"],
+                            default: "asc"
+                        }
                     }
                 ],
                 responses: {
@@ -277,7 +316,7 @@ export const openApiSpec = {
                         }
                     },
                     "400": {
-                        description: "Invalid pagination parameters",
+                        description: "Invalid query parameters",
                         content: {
                             "application/json": {
                                 schema: { $ref: "#/components/schemas/ErrorResponse" }

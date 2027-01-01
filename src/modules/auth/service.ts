@@ -1,8 +1,31 @@
 import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
 
-const ACCESS_TOKEN_TTL_SECONDS = 60 * 60;
+const DEFAULT_ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
+const DEFAULT_REFRESH_TOKEN_TTL_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const RESET_TOKEN_TTL_MS = 15 * 60 * 1000;
+
+function readPositiveInt(raw: string | undefined, fallback: number): number {
+    const value = Number(raw);
+    return Number.isInteger(value) && value > 0 ? value : fallback;
+}
+
+function getAccessTokenTtlSeconds(): number {
+    return readPositiveInt(
+        process.env.ACCESS_TOKEN_TTL_SECONDS,
+        DEFAULT_ACCESS_TOKEN_TTL_SECONDS
+    );
+}
+
+function getRefreshTokenTtlMs(): number {
+    return (
+        readPositiveInt(
+            process.env.REFRESH_TOKEN_TTL_DAYS,
+            DEFAULT_REFRESH_TOKEN_TTL_DAYS
+        ) * DAY_MS
+    );
+}
 
 function getJwtSecret(): string {
     const secret = process.env.JWT_SECRET;
@@ -17,7 +40,7 @@ function getJwtSecret(): string {
 export function signAccessToken(userId: number): string {
     return jwt.sign({ userId }, getJwtSecret(), {
         algorithm: "HS256",
-        expiresIn: ACCESS_TOKEN_TTL_SECONDS
+        expiresIn: getAccessTokenTtlSeconds()
     });
 }
 
@@ -39,6 +62,10 @@ export function verifyAccessToken(token: string): number {
     return payload.userId;
 }
 
+function hashToken(token: string): string {
+    return crypto.createHash("sha256").update(token).digest("hex");
+}
+
 export function createPasswordResetToken(): {
     token: string;
     tokenHash: string;
@@ -54,5 +81,33 @@ export function createPasswordResetToken(): {
 }
 
 export function hashResetToken(token: string): string {
-    return crypto.createHash("sha256").update(token).digest("hex");
+    return hashToken(token);
+}
+
+// Refresh tokens are opaque random strings stored only as a sha256 hash.
+// Tokens created by rotating an existing session keep the same familyId so
+// a reused token can revoke the entire family.
+export function createRefreshToken(
+    userId: number,
+    familyId?: string
+): {
+    token: string;
+    tokenHash: string;
+    userId: number;
+    familyId: string;
+    expiresAt: Date;
+} {
+    const token = crypto.randomBytes(48).toString("hex");
+
+    return {
+        token,
+        tokenHash: hashRefreshToken(token),
+        userId,
+        familyId: familyId ?? crypto.randomBytes(16).toString("hex"),
+        expiresAt: new Date(Date.now() + getRefreshTokenTtlMs())
+    };
+}
+
+export function hashRefreshToken(token: string): string {
+    return hashToken(token);
 }

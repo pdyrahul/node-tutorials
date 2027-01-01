@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { requireAuth } from "../../middleware/auth.ts";
-import { authLimiter } from "../../middleware/rateLimit.ts";
+import { authLimiter, sessionLimiter } from "../../middleware/rateLimit.ts";
 import { authController } from "./controller.ts";
 
 const router = Router();
@@ -10,8 +10,14 @@ const router = Router();
 // POST /api/auth/register - create a new user account.
 router.post("/register", authLimiter, authController.register);
 
-// POST /api/auth/login - verify credentials and return a JWT token.
+// POST /api/auth/login - verify credentials and return a JWT access token.
 router.post("/login", authLimiter, authController.login);
+
+// POST /api/auth/refresh - rotate the refresh cookie and issue a new access token.
+router.post("/refresh", sessionLimiter, authController.refresh);
+
+// POST /api/auth/logout - revoke the refresh token and clear the cookie.
+router.post("/logout", sessionLimiter, authController.logout);
 
 // POST /api/auth/forgot-password - request a password reset email.
 router.post("/forgot-password", authLimiter, authController.forgotPassword);

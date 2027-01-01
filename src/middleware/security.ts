@@ -27,8 +27,8 @@ export function corsOptionsDelegate(
         // Only origins listed in CLIENT_URL may call the API from a browser.
         origin: parseAllowedOrigins(process.env.CLIENT_URL),
         methods: ["GET", "POST", "PATCH", "DELETE"],
-        // Bearer tokens travel in the Authorization header, never cookies,
-        // so cross-origin requests do not need credentials support.
-        credentials: false
+        // The refresh token lives in an httpOnly cookie scoped to /api/auth,
+        // so cross-origin frontends must call with credentials: "include".
+        credentials: true
     });
 }

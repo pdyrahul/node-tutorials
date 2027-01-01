@@ -102,7 +102,13 @@ export const openApiSpec = {
                 },
                 responses: {
                     "200": {
-                        description: "Login successful",
+                        description: "Login successful; sets the httpOnly refreshToken cookie",
+                        headers: {
+                            "Set-Cookie": {
+                                description: "httpOnly refresh token cookie scoped to /api/auth",
+                                schema: { type: "string" }
+                            }
+                        },
                         content: {
                             "application/json": {
                                 schema: { $ref: "#/components/schemas/LoginResponse" }
@@ -122,6 +128,92 @@ export const openApiSpec = {
                         content: {
                             "application/json": {
                                 schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    },
+                    "429": {
+                        description: "Too many requests (per-IP rate limit)",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    },
+                    "500": {
+                        description: "Internal server error",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/auth/refresh": {
+            post: {
+                tags: ["Auth"],
+                summary: "Rotate the refresh token and issue a new access token",
+                security: [{ cookieAuth: [] }],
+                responses: {
+                    "200": {
+                        description: "New access token issued; refresh cookie rotated",
+                        headers: {
+                            "Set-Cookie": {
+                                description: "Rotated httpOnly refresh token cookie",
+                                schema: { type: "string" }
+                            }
+                        },
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/RefreshResponse" }
+                            }
+                        }
+                    },
+                    "401": {
+                        description: "Missing, invalid, expired, or reused refresh token",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    },
+                    "429": {
+                        description: "Too many requests (per-IP rate limit)",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    },
+                    "500": {
+                        description: "Internal server error",
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/ErrorResponse" }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/auth/logout": {
+            post: {
+                tags: ["Auth"],
+                summary: "Revoke the current refresh token and clear the cookie",
+                security: [{ cookieAuth: [] }],
+                responses: {
+                    "200": {
+                        description: "Logged out; refresh cookie cleared",
+                        headers: {
+                            "Set-Cookie": {
+                                description: "Expired refresh token cookie",
+                                schema: { type: "string" }
+                            }
+                        },
+                        content: {
+                            "application/json": {
+                                schema: { $ref: "#/components/schemas/MessageResponse" }
                             }
                         }
                     },
@@ -593,6 +685,11 @@ export const openApiSpec = {
                 type: "http",
                 scheme: "bearer",
                 bearerFormat: "JWT"
+            },
+            cookieAuth: {
+                type: "apiKey",
+                in: "cookie",
+                name: "refreshToken"
             }
         },
         // Request and response body shapes for the API.
@@ -650,8 +747,22 @@ export const openApiSpec = {
                 additionalProperties: false,
                 required: ["token", "user"],
                 properties: {
-                    token: { type: "string" },
+                    token: {
+                        type: "string",
+                        description: "Short-lived JWT access token"
+                    },
                     user: { $ref: "#/components/schemas/User" }
+                }
+            },
+            RefreshData: {
+                type: "object",
+                additionalProperties: false,
+                required: ["token"],
+                properties: {
+                    token: {
+                        type: "string",
+                        description: "New short-lived JWT access token"
+                    }
                 }
             },
             // Public task shape returned by GET, POST, PATCH and DELETE.
@@ -734,6 +845,16 @@ export const openApiSpec = {
                     success: { type: "boolean", enum: [true] },
                     message: { type: "string" },
                     data: { $ref: "#/components/schemas/LoginData" }
+                }
+            },
+            RefreshResponse: {
+                type: "object",
+                additionalProperties: false,
+                required: ["success", "message", "data"],
+                properties: {
+                    success: { type: "boolean", enum: [true] },
+                    message: { type: "string" },
+                    data: { $ref: "#/components/schemas/RefreshData" }
                 }
             },
             UserResponse: {

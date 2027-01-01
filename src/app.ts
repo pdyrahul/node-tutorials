@@ -21,7 +21,7 @@ app.set("trust proxy", process.env.TRUST_PROXY === "true" ? 1 : false);
 // serves JSON, not HTML; all other helmet headers stay on.
 app.use(helmet({ contentSecurityPolicy: false }));
 
-// Parse cookies (httpOnly JWT cookie is set on login).
+// Parse cookies (the httpOnly refresh token cookie is set on login/refresh).
 app.use(cookieParser());
 
 // Browsers may only call the API from origins listed in CLIENT_URL.

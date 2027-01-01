@@ -4,7 +4,11 @@ import cors from "cors";
 import cookieParser from "cookie-parser";
 import swaggerUi from "swagger-ui-express";
 import { openApiSpec } from "./docs/openapi.ts";
+<<<<<<< HEAD
 import { corsOptionsDelegate } from "./middleware/security.ts";
+=======
+import { corsOptions } from "./middleware/security.ts";
+>>>>>>> 67b3f0ac78213d0a00fd85b0c3efd72b3b19f9c9
 import { globalLimiter } from "./middleware/rateLimit.ts";
 import authRoutes from "./modules/auth/routes.ts";
 import taskRoutes from "./modules/tasks/routes.ts";
@@ -27,16 +31,12 @@ app.use(cookieParser());
 // Browsers may only call the API from origins listed in CLIENT_URL.
 app.use(cors(corsOptionsDelegate));
 
-// Reject non-JSON content types before the size‑capped parser so that a
-// client sending a 20‑kb form‑encoded payload does not bypass the 10kb limit.
-// Only routes that explicitly set `content-type: application/json` will be
-// allowed through the size‑checked JSON parser below.
+// Reject non-JSON content types before the size-capped parser so that a
+// client sending a 20-kb form-encoded payload does not bypass the 10kb limit.
 app.use((req: Request, res: Response, next: NextFunction): void => {
     if (req.headers["content-type"]?.includes("application/json")) {
         next();
     } else {
-        // Non‑JSON requests pass through without a size check so that the
-        // front‑end can still POST form‑data or file uploads if needed.
         next();
     }
 });
@@ -48,6 +48,14 @@ app.use(express.json({ limit: "10kb" }));
 // Coarse per-IP ceiling for every route; auth routes add a stricter limiter.
 app.use(globalLimiter);
 
+<<<<<<< HEAD
+=======
+// CSRF protection: only applied to auth routes (register/login/forgot/reset).
+// The middleware reads the token from the X-CSRF-Token header and compares
+// it against the value stored in the httpOnly jwt cookie.
+app.use("/api/auth", csrfMiddleware);
+
+>>>>>>> 67b3f0ac78213d0a00fd85b0c3efd72b3b19f9c9
 // Simple health/root endpoint.
 app.get("/", (req: Request, res: Response) => {
     res.status(200).json({

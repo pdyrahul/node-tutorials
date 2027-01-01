@@ -1,9 +1,12 @@
-import type { Request, Response } from "express";
+import type { CookieOptions, Request, Response } from "express";
 import bcrypt from "bcryptjs";
 import { toUser, userRepository } from "../users/repository.ts";
 import { mailer } from "./email.ts";
+import { refreshTokenRepository } from "./refreshToken.repository.ts";
 import {
     createPasswordResetToken,
+    createRefreshToken,
+    hashRefreshToken,
     hashResetToken,
     signAccessToken
 } from "./service.ts";
@@ -13,6 +16,52 @@ import {
     parseRegisterInput,
     parseResetPasswordInput
 } from "./validation.ts";
+
+const REFRESH_COOKIE_NAME = "refreshToken";
+const REFRESH_COOKIE_PATH = "/api/auth";
+const INVALID_REFRESH_TOKEN_MESSAGE = "Invalid or expired refresh token";
+
+// The refresh cookie is scoped to the auth routes and never exposed to JS.
+function refreshCookieOptions(expiresAt: Date): CookieOptions {
+    return {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "strict",
+        path: REFRESH_COOKIE_PATH,
+        expires: expiresAt
+    };
+}
+
+function clearRefreshCookie(res: Response): void {
+    res.clearCookie(REFRESH_COOKIE_NAME, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "strict",
+        path: REFRESH_COOKIE_PATH
+    });
+}
+
+function readRefreshTokenCookie(req: Request): string | undefined {
+    const value: unknown = req.cookies?.[REFRESH_COOKIE_NAME];
+
+    return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+async function persistRefreshToken(
+    userId: number,
+    familyId?: string
+): Promise<{ token: string; expiresAt: Date }> {
+    const refreshToken = createRefreshToken(userId, familyId);
+
+    await refreshTokenRepository.create({
+        tokenHash: refreshToken.tokenHash,
+        userId: refreshToken.userId,
+        familyId: refreshToken.familyId,
+        expiresAt: refreshToken.expiresAt
+    });
+
+    return { token: refreshToken.token, expiresAt: refreshToken.expiresAt };
+}
 
 // POST /api/auth/register - create a user with a hashed password.
 async function register(req: Request, res: Response): Promise<void> {
@@ -93,13 +142,13 @@ async function login(req: Request, res: Response): Promise<void> {
     }
 
     const accessToken = signAccessToken(user.id);
+    const refresh = await persistRefreshToken(user.id);
     // Set the httpOnly cookie before sending the JSON response.
-    res.cookie("jwt", accessToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "strict",
-        maxAge: 60 * 60 * 1000
-    });
+    res.cookie(
+        REFRESH_COOKIE_NAME,
+        refresh.token,
+        refreshCookieOptions(refresh.expiresAt)
+    );
     res.status(200).json({
         success: true,
         message: "Login successful",
@@ -107,6 +156,77 @@ async function login(req: Request, res: Response): Promise<void> {
             token: accessToken,
             user: toUser(user)
         }
+    });
+}
+
+// POST /api/auth/refresh - rotate the refresh token and issue a new access token.
+async function refresh(req: Request, res: Response): Promise<void> {
+    const rawToken = readRefreshTokenCookie(req);
+
+    if (!rawToken) {
+        clearRefreshCookie(res);
+        res.status(401).json({
+            success: false,
+            message: INVALID_REFRESH_TOKEN_MESSAGE
+        });
+        return;
+    }
+
+    const tokenHash = hashRefreshToken(rawToken);
+    const consumed = await refreshTokenRepository.consume(tokenHash, new Date());
+
+    if (!consumed) {
+        // Reuse of an already rotated or expired token means it leaked:
+        // revoke every token in that session family.
+        const existing = await refreshTokenRepository.findByHash(tokenHash);
+
+        if (existing) {
+            await refreshTokenRepository.deleteByFamily(existing.familyId);
+        }
+
+        clearRefreshCookie(res);
+        res.status(401).json({
+            success: false,
+            message: INVALID_REFRESH_TOKEN_MESSAGE
+        });
+        return;
+    }
+
+    const user = await userRepository.findById(consumed.userId);
+
+    if (!user) {
+        await refreshTokenRepository.deleteByFamily(consumed.familyId);
+        clearRefreshCookie(res);
+        res.status(401).json({
+            success: false,
+            message: INVALID_REFRESH_TOKEN_MESSAGE
+        });
+        return;
+    }
+
+    const next = await persistRefreshToken(user.id, consumed.familyId);
+    res.cookie(REFRESH_COOKIE_NAME, next.token, refreshCookieOptions(next.expiresAt));
+    res.status(200).json({
+        success: true,
+        message: "Token refreshed successfully",
+        data: {
+            token: signAccessToken(user.id)
+        }
+    });
+}
+
+// POST /api/auth/logout - revoke the current refresh token and clear the cookie.
+async function logout(req: Request, res: Response): Promise<void> {
+    const rawToken = readRefreshTokenCookie(req);
+
+    if (rawToken) {
+        await refreshTokenRepository.deleteByHash(hashRefreshToken(rawToken));
+    }
+
+    clearRefreshCookie(res);
+    res.status(200).json({
+        success: true,
+        message: "Logged out successfully"
     });
 }
 
@@ -179,6 +299,10 @@ async function resetPassword(req: Request, res: Response): Promise<void> {
         return;
     }
 
+    // A password change ends every existing session.
+    await refreshTokenRepository.deleteAllForUser(user.id);
+    clearRefreshCookie(res);
+
     res.status(200).json({
         success: true,
         message: "Password reset successfully"
@@ -214,6 +338,8 @@ async function getCurrentUser(req: Request, res: Response): Promise<void> {
 export const authController = {
     register,
     login,
+    refresh,
+    logout,
     forgotPassword,
     resetPassword,
     getCurrentUser

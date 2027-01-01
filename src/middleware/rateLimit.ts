@@ -3,10 +3,11 @@
 // a multi-instance deploy would swap in a shared store (e.g. Redis).
 import { rateLimit } from "express-rate-limit";
 
-// Both limiters share one window; only the counts are configurable.
+// All limiters share one window; only the counts are configurable.
 const WINDOW_MS = 15 * 60 * 1000;
 const DEFAULT_GLOBAL_LIMIT = 300;
 const DEFAULT_AUTH_LIMIT = 10;
+const DEFAULT_SESSION_LIMIT = 60;
 
 function readPositiveInt(raw: string | undefined, fallback: number): number {
     const value = Number(raw);
@@ -21,6 +22,10 @@ function readGlobalLimit(): number {
 
 function readAuthLimit(): number {
     return readPositiveInt(process.env.RATE_LIMIT_AUTH, DEFAULT_AUTH_LIMIT);
+}
+
+function readSessionLimit(): number {
+    return readPositiveInt(process.env.RATE_LIMIT_SESSION, DEFAULT_SESSION_LIMIT);
 }
 
 // One shared JSON body for both limiters keeps the API response shape uniform.
@@ -43,6 +48,17 @@ export const globalLimiter = rateLimit({
 export const authLimiter = rateLimit({
     windowMs: WINDOW_MS,
     limit: () => readAuthLimit(),
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    message: tooManyRequestsBody
+});
+
+// Applies to session routes (refresh, logout): normal use hits these
+// periodically because access tokens are short-lived, so the budget is
+// higher than the credential endpoints but still capped per IP.
+export const sessionLimiter = rateLimit({
+    windowMs: WINDOW_MS,
+    limit: () => readSessionLimit(),
     standardHeaders: "draft-7",
     legacyHeaders: false,
     message: tooManyRequestsBody

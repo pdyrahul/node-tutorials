@@ -9,6 +9,7 @@ import { MongoMemoryServer } from "mongodb-memory-server";
 import app from "../src/app.ts";
 import { connectDB, disconnectDB } from "../src/config/db.ts";
 import { mailer } from "../src/modules/auth/email.ts";
+import { RefreshTokenModel } from "../src/modules/auth/refreshToken.model.ts";
 import {
     parseForgotPasswordInput,
     parseLoginInput,
@@ -39,8 +40,10 @@ before(async () => {
     // endpoints many more times than the production default of 10 allows.
     process.env.RATE_LIMIT_AUTH = "1000";
     process.env.RATE_LIMIT_GLOBAL = "1000";
+    process.env.RATE_LIMIT_SESSION = "1000";
     await connectDB();
     await UserModel.init();
+    await RefreshTokenModel.init();
 
     await new Promise<void>((resolve) => {
         server = app.listen(0, "127.0.0.1", () => resolve());
@@ -58,6 +61,7 @@ before(async () => {
 beforeEach(async () => {
     await Promise.all([
         UserModel.deleteMany({}),
+        RefreshTokenModel.deleteMany({}),
         CounterModel.deleteMany({})
     ]);
 
@@ -96,6 +100,7 @@ after(async () => {
     delete process.env.JWT_SECRET;
     delete process.env.RATE_LIMIT_AUTH;
     delete process.env.RATE_LIMIT_GLOBAL;
+    delete process.env.RATE_LIMIT_SESSION;
     await disconnectDB();
     await mongoServer?.stop();
 });
@@ -117,14 +122,7 @@ async function registerTestUser(): Promise<void> {
 async function loginTestUser(): Promise<string> {
     await registerTestUser();
 
-    const response = await fetch(`${baseUrl}/api/auth/login`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-            email: "test@example.com",
-            password: "password123"
-        })
-    });
+    const response = await loginResponse();
 
     assert.equal(response.status, 200);
 
@@ -133,6 +131,32 @@ async function loginTestUser(): Promise<string> {
     };
 
     return body.data.token;
+}
+
+function loginResponse(): Promise<Response> {
+    return fetch(`${baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+            email: "test@example.com",
+            password: "password123"
+        })
+    });
+}
+
+function refreshTokenFrom(response: Response): string {
+    const header = response.headers.get("set-cookie");
+    assert.ok(header, "expected a Set-Cookie header");
+    const match = header.match(/refreshToken=([^;]+)/);
+    assert.ok(match?.[1], `expected refreshToken cookie in "${header}"`);
+    return match[1];
+}
+
+function refreshRequest(token?: string): Promise<Response> {
+    return fetch(`${baseUrl}/api/auth/refresh`, {
+        method: "POST",
+        headers: token ? { cookie: `refreshToken=${token}` } : undefined
+    });
 }
 
 test("parseRegisterInput normalizes fields and rejects invalid input", () => {
@@ -360,7 +384,162 @@ test("POST /api/auth/login returns a JWT and public user", async () => {
     };
 
     assert.equal(decoded.userId, 1);
-    assert.equal(decoded.exp - decoded.iat, 3600);
+    assert.equal(decoded.exp - decoded.iat, 900);
+
+    const setCookie = response.headers.get("set-cookie");
+    assert.ok(setCookie);
+    assert.match(setCookie, /refreshToken=[a-f0-9]{96}/);
+    assert.match(setCookie, /HttpOnly/i);
+    assert.match(setCookie, /Path=\/api\/auth/i);
+    assert.match(setCookie, /SameSite=Strict/i);
+
+    const rawRefreshToken = refreshTokenFrom(response);
+    const stored = await RefreshTokenModel.findOne({ userId: 1 }).lean();
+    assert.ok(stored);
+    assert.equal(
+        stored.tokenHash,
+        createHash("sha256").update(rawRefreshToken).digest("hex")
+    );
+    assert.notEqual(stored.tokenHash, rawRefreshToken);
+    assert.ok(stored.familyId);
+    assert.equal(stored.usedAt, undefined);
+
+    const remainingMs = new Date(stored.expiresAt).getTime() - Date.now();
+    assert.ok(remainingMs > 6 * 24 * 60 * 60 * 1000);
+    assert.ok(remainingMs <= 7 * 24 * 60 * 60 * 1000);
+});
+
+test("POST /api/auth/refresh rotates the refresh token and reuse revokes the family", async () => {
+    await registerTestUser();
+    const login = await loginResponse();
+    assert.equal(login.status, 200);
+    const firstRefreshToken = refreshTokenFrom(login);
+
+    const rotated = await refreshRequest(firstRefreshToken);
+    assert.equal(rotated.status, 200);
+    const secondRefreshToken = refreshTokenFrom(rotated);
+    assert.notEqual(secondRefreshToken, firstRefreshToken);
+
+    const rotatedBody = (await rotated.json()) as {
+        success: boolean;
+        message: string;
+        data: { token: string };
+    };
+    assert.equal(rotatedBody.success, true);
+    assert.equal(rotatedBody.message, "Token refreshed successfully");
+
+    const decoded = jwt.verify(rotatedBody.data.token, TEST_JWT_SECRET) as {
+        userId: number;
+        iat: number;
+        exp: number;
+    };
+    assert.equal(decoded.userId, 1);
+    assert.equal(decoded.exp - decoded.iat, 900);
+
+    const meResponse = await fetch(`${baseUrl}/api/auth/me`, {
+        headers: { authorization: `Bearer ${rotatedBody.data.token}` }
+    });
+    assert.equal(meResponse.status, 200);
+
+    const oldHash = createHash("sha256").update(firstRefreshToken).digest("hex");
+    const newHash = createHash("sha256").update(secondRefreshToken).digest("hex");
+    const oldDoc = await RefreshTokenModel.findOne({ tokenHash: oldHash }).lean();
+    assert.ok(oldDoc?.usedAt);
+    assert.equal(
+        await RefreshTokenModel.countDocuments({
+            tokenHash: newHash,
+            usedAt: { $exists: false }
+        }),
+        1
+    );
+
+    // Reusing a rotated token is treated as theft: the whole family is revoked.
+    const reuse = await refreshRequest(firstRefreshToken);
+    assert.equal(reuse.status, 401);
+    assert.deepEqual(await reuse.json(), {
+        success: false,
+        message: "Invalid or expired refresh token"
+    });
+    assert.equal(await RefreshTokenModel.countDocuments({ userId: 1 }), 0);
+
+    const afterReuse = await refreshRequest(secondRefreshToken);
+    assert.equal(afterReuse.status, 401);
+    assert.deepEqual(await afterReuse.json(), {
+        success: false,
+        message: "Invalid or expired refresh token"
+    });
+});
+
+test("POST /api/auth/refresh rejects missing, unknown, and expired tokens", async () => {
+    const missing = await refreshRequest();
+    assert.equal(missing.status, 401);
+    assert.deepEqual(await missing.json(), {
+        success: false,
+        message: "Invalid or expired refresh token"
+    });
+    assert.match(missing.headers.get("set-cookie") ?? "", /refreshToken=;/);
+
+    const unknown = await refreshRequest("a".repeat(96));
+    assert.equal(unknown.status, 401);
+    assert.deepEqual(await unknown.json(), {
+        success: false,
+        message: "Invalid or expired refresh token"
+    });
+
+    await registerTestUser();
+    const login = await loginResponse();
+    assert.equal(login.status, 200);
+    const rawToken = refreshTokenFrom(login);
+    const tokenHash = createHash("sha256").update(rawToken).digest("hex");
+    await RefreshTokenModel.updateOne(
+        { tokenHash },
+        { $set: { expiresAt: new Date(Date.now() - 1000) } }
+    );
+
+    const expired = await refreshRequest(rawToken);
+    assert.equal(expired.status, 401);
+    assert.deepEqual(await expired.json(), {
+        success: false,
+        message: "Invalid or expired refresh token"
+    });
+    assert.equal(await RefreshTokenModel.countDocuments({ userId: 1 }), 0);
+});
+
+test("POST /api/auth/logout revokes only the current refresh token and clears the cookie", async () => {
+    await registerTestUser();
+    const firstLogin = await loginResponse();
+    const secondLogin = await loginResponse();
+    assert.equal(firstLogin.status, 200);
+    assert.equal(secondLogin.status, 200);
+    const firstToken = refreshTokenFrom(firstLogin);
+    const secondToken = refreshTokenFrom(secondLogin);
+    assert.notEqual(firstToken, secondToken);
+
+    const logout = await fetch(`${baseUrl}/api/auth/logout`, {
+        method: "POST",
+        headers: { cookie: `refreshToken=${firstToken}` }
+    });
+    assert.equal(logout.status, 200);
+    assert.deepEqual(await logout.json(), {
+        success: true,
+        message: "Logged out successfully"
+    });
+    assert.match(logout.headers.get("set-cookie") ?? "", /refreshToken=;/);
+
+    assert.equal((await refreshRequest(firstToken)).status, 401);
+
+    // Another login is a separate session family and stays valid.
+    const otherSession = await refreshRequest(secondToken);
+    assert.equal(otherSession.status, 200);
+
+    const logoutWithoutCookie = await fetch(`${baseUrl}/api/auth/logout`, {
+        method: "POST"
+    });
+    assert.equal(logoutWithoutCookie.status, 200);
+    assert.deepEqual(await logoutWithoutCookie.json(), {
+        success: true,
+        message: "Logged out successfully"
+    });
 });
 
 test("POST /api/auth/login returns the same 401 for wrong password and unknown email", async () => {
@@ -561,6 +740,10 @@ test("forgot-password still returns generic 200 when reset email fails", async (
 test("POST /api/auth/reset-password updates password and token is single-use", async () => {
     await registerTestUser();
 
+    const loginBeforeReset = await loginResponse();
+    assert.equal(loginBeforeReset.status, 200);
+    const refreshBeforeReset = refreshTokenFrom(loginBeforeReset);
+
     const forgotResponse = await fetch(`${baseUrl}/api/auth/forgot-password`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -587,6 +770,11 @@ test("POST /api/auth/reset-password updates password and token is single-use", a
     const stored = await UserModel.findOne({ email: "test@example.com" }).lean();
     assert.equal(stored?.resetTokenHash, undefined);
     assert.equal(stored?.resetTokenExpiresAt, undefined);
+
+    // Resetting the password ends every existing session.
+    assert.equal(await RefreshTokenModel.countDocuments({ userId: 1 }), 0);
+    const revokedRefresh = await refreshRequest(refreshBeforeReset);
+    assert.equal(revokedRefresh.status, 401);
 
     const oldLoginResponse = await fetch(`${baseUrl}/api/auth/login`, {
         method: "POST",
@@ -759,8 +947,11 @@ test("OpenAPI documents the auth endpoints", async () => {
     };
     assert.ok(spec.paths["/api/auth/register"]);
     assert.ok(spec.paths["/api/auth/login"]);
+    assert.ok(spec.paths["/api/auth/refresh"]);
+    assert.ok(spec.paths["/api/auth/logout"]);
     assert.ok(spec.paths["/api/auth/forgot-password"]);
     assert.ok(spec.paths["/api/auth/reset-password"]);
     assert.ok(spec.paths["/api/auth/me"]);
     assert.ok(spec.components.securitySchemes?.bearerAuth);
+    assert.ok(spec.components.securitySchemes?.cookieAuth);
 });

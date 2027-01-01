@@ -4,9 +4,8 @@ import cors from "cors";
 import cookieParser from "cookie-parser";
 import swaggerUi from "swagger-ui-express";
 import { openApiSpec } from "./docs/openapi.ts";
-import { corsOptions } from "./middleware/security.ts";
+import { corsOptionsDelegate } from "./middleware/security.ts";
 import { globalLimiter } from "./middleware/rateLimit.ts";
-import { csrfMiddleware } from "./middleware/csrf.ts";
 import authRoutes from "./modules/auth/routes.ts";
 import taskRoutes from "./modules/tasks/routes.ts";
 
@@ -22,11 +21,11 @@ app.set("trust proxy", process.env.TRUST_PROXY === "true" ? 1 : false);
 // serves JSON, not HTML; all other helmet headers stay on.
 app.use(helmet({ contentSecurityPolicy: false }));
 
-// Parse cookies (required for httpOnly JWT cookies and CSRF validation).
+// Parse cookies (httpOnly JWT cookie is set on login).
 app.use(cookieParser());
 
 // Browsers may only call the API from origins listed in CLIENT_URL.
-app.use(cors(corsOptions));
+app.use(cors(corsOptionsDelegate));
 
 // Reject non-JSON content types before the size-capped parser so that a
 // client sending a 20-kb form-encoded payload does not bypass the 10kb limit.
@@ -44,11 +43,6 @@ app.use(express.json({ limit: "10kb" }));
 
 // Coarse per-IP ceiling for every route; auth routes add a stricter limiter.
 app.use(globalLimiter);
-
-// CSRF protection: only applied to auth routes (register/login/forgot/reset).
-// The middleware reads the token from the X-CSRF-Token header and compares
-// it against the value stored in the httpOnly jwt cookie.
-app.use("/api/auth", csrfMiddleware);
 
 // Simple health/root endpoint.
 app.get("/", (req: Request, res: Response) => {
